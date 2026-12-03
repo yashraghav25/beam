@@ -1,0 +1,153 @@
+# beam v0 — Design
+
+## 1. Goal and non-goals
+
+**Goal:** from "tap Share on the phone" to "text is in the Windows clipboard" in **< 1 s**, with no click on the laptop. Secondary: drop a file into a folder at near-LAN speed.
+
+**Non-goals for v0:** discovery, encryption in transit, resume, an Android app, a tray UI. Each of these is deferred deliberately, not forgotten. See §7.
+
+**Definition of done (v0):**
+1. Share a link from Chrome on Android → Ctrl+V on the laptop works in 20 out of 20 trials, with p50 under 1 s.
+2. A 500 MB video arrives with a verified SHA-256 at ≥ 70% of the `iperf3` TCP baseline on the same Wi-Fi.
+3. Text sent as *sensitive* never appears in Win+V clipboard history, and is cleared after the TTL **only if** the user hasn't copied something newer in the meantime.
+
+## 2. Architecture
+
+```
+ Android (HTTP Shortcuts)                     Windows laptop: beam.exe
+ ────────────────────────                     ─────────────────────────────────────────────
+ Share sheet ─► POST /v0/text ──────────►  server  ──► auth ─► limits ─► handler
+              POST /v0/file ──────────►                                     │
+                                                                             ▼
+                                                                         dispatcher
+                                                         ┌───────────────────┼───────────────┐
+                                                         ▼                   ▼               ▼
+                                                  clipboard worker      file store       notifier
+                                                  (1 goroutine,         (temp → hash →   (async,
+                                                  OS-thread-locked)     fsync → rename)  never blocks)
+```
+
+**Dependency rule:** arrows point inward. `server` depends only on the *interfaces* in `sink`. Only `clipboard` and `notify` contain Windows-specific code, guarded by `//go:build windows`. `cmd/beam` is the only place that wires concrete types together.
+
+**Why this matters:**
+- You can develop and test the whole thing on Linux/WSL/CI with fakes.
+- In v2, a LocalSend-protocol adapter becomes a second front end on the same `sink` interfaces, with no rewrite.
+
+## 3. Package layout (created at M1, not before)
+
+```
+beam/
+├── go.mod                     module github.com/<you>/beam   (stdlib + golang.org/x/sys only)
+├── cmd/beam/                  main: flags, config, wiring, graceful shutdown on Ctrl+C
+├── internal/
+│   ├── item/                  domain types: Text{Body, Sensitive}, FileMeta{Name, Size, SHA256}
+│   ├── config/                %APPDATA%\beam\config.json; token generation; defaults
+│   ├── server/                net/http routing, auth middleware, rate limiter, handlers
+│   ├── sink/                  interfaces: Clipboard, Store, Notifier; Dispatcher
+│   ├── clipboard/             clipboard_windows.go (Win32 via x/sys/windows), clipboard_fake.go
+│   ├── store/                 streaming file writer, filename sanitizer, collision naming
+│   ├── notify/                notify_windows.go, notify_log.go
+│   └── netinfo/               enumerate LAN IPv4 candidates, flag virtual adapters
+├── scripts/                   firewall rule helper (PowerShell), later
+├── docs/
+└── experiments/qrxfer/        SEPARATE go.mod — keeps experimental deps out of beam
+```
+
+**Interfaces** (described in prose because there's no code yet):
+
+| Interface | Contract |
+|---|---|
+| `Clipboard` | Sets UTF-8 text with a `sensitive` flag. Returns once the OS owns the data. Must be safe to call from many goroutines; the implementation serializes calls internally. |
+| `Store` | Accepts a stream, a client-supplied name, an expected size and an optional expected hash. Returns the final path, size and SHA-256. Either the whole file appears under its final name or nothing does (no partial files). |
+| `Notifier` | Fire-and-forget. A failure is logged and never propagated, because a broken toast must not fail a transfer. |
+
+## 4. The hard parts (where the bugs will be)
+
+### 4.1 Win32 clipboard
+- **Thread affinity.** `OpenClipboard` and `CloseClipboard` are per-thread. Run one worker goroutine with `runtime.LockOSThread()` and feed it requests over a channel with a reply channel. The worker serializes calls, which also gives you backpressure for free.
+- **Contention.** Clipboard managers, RDP and Office often hold the clipboard briefly. Retry `OpenClipboard` with backoff (e.g. 10 × 20 ms). The handler waits on a context with a 2 s timeout and returns `503` if it can't get the clipboard.
+- **Memory ownership.** Allocate the text as UTF-16LE with a NUL terminator using `GlobalAlloc(GMEM_MOVEABLE)`, lock it, copy, unlock, then call `SetClipboardData(CF_UNICODETEXT)`. **After a successful `SetClipboardData` the OS owns the memory, so don't free it.** If the call fails, you must free it. Getting this wrong is the classic leak or double-free.
+- **Line endings.** Normalize lone `\n` to `\r\n`, otherwise Notepad and older apps paste one long line.
+- **Why not use `atotto/clipboard`:** it can't set the extra formats needed for sensitive mode. You need raw `RegisterClipboardFormat`.
+
+### 4.2 Sensitive mode (`X-Beam-Sensitive: 1`)
+- In the same Open/Close session as the text, also set these registered formats:
+  - `ExcludeClipboardContentFromMonitorProcessing` (presence is enough)
+  - `CanIncludeInClipboardHistory` = DWORD 0
+  - `CanUploadToCloudClipboard` = DWORD 0
+- After setting, record `GetClipboardSequenceNumber()`. When the TTL expires (default 30 s), call `EmptyClipboard` **only if the sequence number hasn't changed**. Otherwise you'd wipe something the user copied after the beam, which is a nasty, silent UX bug.
+- The toast must not show sensitive content. Logs never contain content of any kind.
+- **Honesty clause:** in v0 the data travels over plain HTTP. Sensitive mode in v0 protects the *laptop side* (history, cloud sync, lingering clipboard), **not the network**. Don't beam real passwords until v1 TLS. See §6.
+
+### 4.3 Files on Windows
+- **Streaming.** Write to `<downloads>\.beam-partial\<random>.part` through an `io.MultiWriter` into a SHA-256 hasher, so the file is hashed in the same pass. Then `fsync`, close, and `os.Rename` to the final name. Rename within one volume is atomic, so other programs never see a half-written file.
+- **Client disconnect** (the body read errors out) → delete the `.part` file and log it.
+- **Filename sanitization.** This is a security boundary, so treat it as one:
+  - Take the basename after treating both `/` and `\` as separators (blocks `..\..\` traversal).
+  - Remove control characters and `< > : " / \ | ? *`. **The colon matters most:** `a.txt:evil` writes an NTFS alternate data stream.
+  - Trim trailing dots and spaces, because Windows silently drops them.
+  - Reject device names (`CON PRN AUX NUL COM1–9 LPT1–9`) **even with an extension**: `CON.txt` is still the console device.
+  - Cap the name at 200 bytes. If nothing is left, use `beam-<unix-ts>`.
+  - Final check: the resolved path must still be inside the downloads directory.
+  - On a name collision, use `name (1).ext`, `name (2).ext`, …
+- **Size.** Require `Content-Length`, enforce a configurable maximum (default 4 GiB), and check free disk space before you start writing.
+
+### 4.4 HTTP server hardening
+- Use `http.Server` with `ReadHeaderTimeout` 5 s (Slowloris), `MaxHeaderBytes` 8 KiB and `IdleTimeout` 60 s.
+- No global `ReadTimeout`, because it would kill large uploads. Use per-request deadlines through `http.ResponseController` instead: short for `/text`, a generous rolling deadline for `/file`.
+- `http.MaxBytesReader` on every body.
+- Compare the token with `crypto/subtle.ConstantTimeCompare`.
+- Per-IP limiter on **failed** auth (e.g. 5 per minute, then `429`). Your hostel LAN has hundreds of strangers on it.
+
+### 4.5 Networking reality (Windows)
+- Port **53318**, one above LocalSend's 53317, so both can run side by side.
+- Wi-Fi networks default to the **Public** firewall profile, which blocks unsolicited inbound connections. Add a **port-based** rule rather than a program-path rule. Every `go build` changes the binary path or hash, so path-based rules quietly stop matching.
+- Print every candidate LAN IPv4 at startup with its adapter name, and flag virtual adapters (`vEthernet`, WSL, Hyper-V, VirtualBox, VPN). If you guess the IP automatically you'll get it wrong half the time.
+- **Client isolation** can make all of this pointless on campus Wi-Fi. Test it before writing any code (SETUP-v0 §1).
+
+## 5. Observability
+- `log/slog` in JSON. Every request logs: event, remote address, bytes, duration in ms, result. **Never content, never the token.**
+- `GET /v0/ping` returns name, version and uptime, so you can health-check from the phone's browser.
+- Latency instrumentation: the phone sends `X-Beam-Sent-At` (epoch ms). The server logs `recv_at`, `clipboard_done_at` and the skew-uncorrected delta. Treat the delta as rough (NTP skew is tens of ms). The server-internal duration is exact.
+
+## 6. Threat model (v0)
+
+| Threat | v0 status |
+|---|---|
+| A stranger on the LAN posts to your clipboard | **Mitigated** by the bearer token and the failed-auth limiter |
+| A LAN sniffer reads your snippets or steals the token (open Wi-Fi, ARP spoofing) | **Not mitigated.** Fixed in v1 with TLS + fingerprint pinning |
+| A path-traversal or ADS filename writes outside the downloads folder | Mitigated (§4.3) |
+| Disk-fill denial of service | Mitigated by the size cap and free-space check |
+| Sensitive text lingering in clipboard history or cloud clipboard | Mitigated (§4.2) |
+| Token leaked from the config file | `%APPDATA%` is per-user. `beam token rotate` command at M5 |
+
+## 7. Decisions (ADR-lite)
+
+| # | Decision | Why | Revisit when |
+|---|---|---|---|
+| D1 | Go, stdlib `net/http`, `golang.org/x/sys/windows`. No web framework, no cgo | One static binary, trivial cross-compile, and you learn the primitives | Never for v0 |
+| D2 | Own minimal API for v0, **not** LocalSend | The phone client is HTTP Shortcuts, which can only make simple requests. LocalSend's prepare/upload handshake is overkill here | v2 adds a LocalSend adapter on the same sinks |
+| D3 | Plain HTTP + token in v0 | The UX loop and Windows internals are the risky parts, so prove them first. TLS is orthogonal | v1. Check whether HTTP Shortcuts can **pin** a self-signed cert or can only "trust all". If it's only "trust all", real pinning waits for the native app |
+| D4 | Raw Win32 clipboard, no wrapper library | Sensitive-mode formats need `RegisterClipboardFormat` | — |
+| D5 | Notifications are async and best-effort | Toast libraries that shell out to PowerShell add about 300 ms or more. That cost must never sit in the request path | v1 tray work |
+| D6 | qrxfer is a separate Go module | Experimental dependencies (raptorgo needs Go ≥ 1.26, plus QR libraries) shouldn't leak into beam | If qrxfer graduates into beam |
+
+## 8. Milestones
+
+Each milestone has an exit criterion. Don't start the next one until it's met.
+
+| M | Work | Exit criterion |
+|---|---|---|
+| **M0** | Network de-risk (no beam code): firewall rule, isolation test, `iperf3` baseline | Phone browser loads a page served from the laptop. Baseline Mbps recorded |
+| M1 | Module, config + token generation, server, `/v0/ping`, auth, limiter, slog | Correct 401/429/200 from curl and from the phone |
+| M2 | `/v0/text` with the fake clipboard, then the Windows clipboard worker | Share from phone → Ctrl+V works. Clipboard-busy path returns 503 |
+| M3 | Sensitive mode + TTL clear guarded by the sequence number | Win+V history is empty for sensitive items. Copying something newer survives the TTL |
+| M4 | `/v0/file`: streaming, hashing, sanitizer, atomic rename | 500 MB transfer, hash verified. Killing Wi-Fi mid-transfer leaves no partial file |
+| M5 | Measurement pass + `beam token rotate` | The numbers in §1 are met and written up |
+
+## 9. Test plan
+- **Unit (table-driven).** The sanitizer: `CON.txt`, `a:b.txt`, `..\..\x`, `trailing. `, emoji, 300-byte names, empty input. Plus CRLF normalization, token comparison and limiter behaviour.
+- **Fuzz.** `go test -fuzz` on the sanitizer. Invariants: the output is never empty, never contains forbidden characters, is never a device name, and always resolves inside the directory.
+- **Integration.** `httptest` server with the fake clipboard and a temp-dir store. Cover 401, 413 (text over 64 KiB), 429, client disconnect mid-file (no `.part` left behind) and a hash-mismatch rejection.
+- **Windows manual matrix.** Clipboard held by another process → retry or 503. Sensitive mode with Win+V. TTL behaviour with and without an intervening copy. Public vs Private firewall profile.
+- **Performance.** Latency p50/p99 over 20+ shares. File throughput vs `iperf3`. Report medians, not means.

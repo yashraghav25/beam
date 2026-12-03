@@ -1,0 +1,38 @@
+# beam v0 — Setup and network de-risking
+
+Do §1 **before writing any code**. If the phone can't reach the laptop, nothing else matters.
+
+## 1. M0: can the phone reach the laptop at all?
+
+1. Connect both devices to the same Wi-Fi, and turn off mobile data on the phone while testing so nothing silently goes over the cellular network.
+2. In an **admin** PowerShell at the repo root, run `.\scripts\m0-firewall.ps1`. On your home network, add `-SetPrivate`. The script adds a **port-based** allow rule (every rebuild changes the binary path, so a program-based rule would stop matching), scoped to `LocalSubnet` so the port is never open to the internet. It also finds stray block rules left by a cancelled firewall prompt. If a "blocked some features" prompt ever appears, allow it on Private networks.
+   - If PowerShell refuses to run the script: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+3. Build and run the probe (needs Go ≥ 1.22; `winget install GoLang.Go`):
+   `go build -o m0probe.exe .\tools\m0probe\main.go` then `.\m0probe.exe`
+4. Open the printed Wi-Fi URL in the phone's browser. A green box means the laptop is reachable. Press **Full run** and copy the numbers into `docs/M0-RESULTS.md`.
+
+| Result | Meaning | Action |
+|---|---|---|
+| Page loads | LAN path works | Go on to step 5 |
+| Times out, but works from the laptop itself | Firewall or **client isolation** | Temporarily disable the firewall for the Public profile to tell which. If it still fails → client isolation |
+| Client isolation confirmed | The access point drops device-to-device traffic | Laptop joins the **phone's hotspot**. Note that the laptop IP then comes from the phone's subnet, usually `10.x` or `192.168.x`, and changes per session |
+
+5. Throughput baseline: the probe measures **HTTP** goodput in both directions rather than raw TCP with `iperf3`. beam moves data over HTTP, so this is the ceiling that matters for M4, and nothing needs installing on the phone.
+
+## 2. Phone side: HTTP Shortcuts (no Android code in v0)
+
+**Shortcut "Beam text":**
+- Global variable `shared`: type *Text*, multiline, **Allow Receiving Value from Share Dialogue** = on, **Data to Receive from Sharing** = *Text only*.
+- Request: `POST http://<laptop-ip>:53318/v0/text`
+- Headers: `Authorization: Bearer <token>`, `Content-Type: text/plain; charset=utf-8`
+- Body: the `shared` variable.
+- Response handling: show a toast on success, show the error body on failure.
+
+**Shortcut "Beam secret":** same as above, plus the header `X-Beam-Sensitive: 1`.
+
+**Shortcut "Beam file":** body type = file from the share dialogue, `POST /v0/file`, with `X-Beam-Filename` set to the shared file's name. Check that the app actually sends `Content-Length` rather than chunked encoding. If it doesn't, that's a protocol decision to revisit, not a bug to work around silently.
+
+## 3. Known v0 pain points (each one motivates v1)
+- **The laptop's IP changes** (DHCP, hotspot), so you have to edit the shortcuts. → v1 adds QR re-pairing and mDNS.
+- **No confidentiality on the wire.** → v1 adds TLS.
+- **Three separate shortcuts.** → v2's native share target picks text or file automatically.

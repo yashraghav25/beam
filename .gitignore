@@ -1,0 +1,14 @@
+# build output
+*.exe
+/bin/
+/dist/
+
+# probe and benchmark output (summarise into docs/, don't commit raw local runs)
+m0-results.csv
+*.part
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
