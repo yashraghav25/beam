@@ -1,8 +1,8 @@
 // Package server is beam's HTTP API (see docs/PROTOCOL-v0.md).
 //
-// M1 scope: GET /v0/ping, bearer-token auth, failed-auth rate limiting, request logging.
-// POST /v0/text and /v0/file exist behind auth but answer 501 until M2/M4. That way the auth
-// layer is tested end to end now, and later milestones only replace a handler.
+// M1: GET /v0/ping, bearer-token auth, failed-auth rate limiting, request logging.
+// M2: POST /v0/text puts text on the clipboard (text.go).
+// POST /v0/file exists behind auth but answers 501 until M4.
 package server
 
 import (
@@ -24,11 +24,12 @@ const (
 // Options is everything the server needs. A struct instead of a long parameter list so adding
 // a field later doesn't break every caller.
 type Options struct {
-	Name    string
-	Version string
-	Token   string
-	Logger  *slog.Logger
-	Now     func() time.Time // nil = time.Now; tests inject a fake clock
+	Name      string
+	Version   string
+	Token     string
+	Logger    *slog.Logger
+	Now       func() time.Time // nil = time.Now; tests inject a fake clock
+	Clipboard Clipboard        // required
 }
 
 type Server struct {
@@ -39,9 +40,14 @@ type Server struct {
 	log       *slog.Logger
 	now       func() time.Time
 	started   time.Time
+	clip      Clipboard
 }
 
 func New(o Options) *Server {
+	if o.Clipboard == nil {
+		// A wiring bug in main, not a runtime condition: fail immediately and loudly.
+		panic("server.New: Options.Clipboard is required")
+	}
 	now := o.Now
 	if now == nil {
 		now = time.Now
@@ -58,6 +64,7 @@ func New(o Options) *Server {
 		log:       log,
 		now:       now,
 		started:   now(),
+		clip:      o.Clipboard,
 	}
 }
 
@@ -69,7 +76,7 @@ func New(o Options) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v0/ping", s.handlePing)
-	mux.Handle("POST /v0/text", s.requireAuth(http.HandlerFunc(notImplemented)))
+	mux.Handle("POST /v0/text", s.requireAuth(http.HandlerFunc(s.handleText)))
 	mux.Handle("POST /v0/file", s.requireAuth(http.HandlerFunc(notImplemented)))
 	return s.logRequests(mux)
 }

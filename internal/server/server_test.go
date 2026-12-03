@@ -9,27 +9,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yashraghav25/beam/internal/clipboard"
 )
 
 const testToken = "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5" // any string works for the server
 
 func newTestServer(t *testing.T) (http.Handler, *fakeClock) {
+	h, clk, _ := newTestServerWithClip(t)
+	return h, clk
+}
+
+func newTestServerWithClip(t *testing.T) (http.Handler, *fakeClock, *clipboard.Fake) {
 	t.Helper()
 	clk := newFakeClock()
+	clip := &clipboard.Fake{}
 	s := New(Options{
-		Name:    "test-laptop",
-		Version: "test",
-		Token:   testToken,
-		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)), // keep test output clean
-		Now:     clk.Now,
+		Name:      "test-laptop",
+		Version:   "test",
+		Token:     testToken,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)), // keep test output clean
+		Now:       clk.Now,
+		Clipboard: clip,
 	})
-	return s.Handler(), clk
+	return s.Handler(), clk, clip
 }
 
 // do sends one request from a given client IP and returns the recorded response.
 func do(h http.Handler, method, path, auth, ip string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader("hello"))
 	req.RemoteAddr = ip + ":50000"
+	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
@@ -71,8 +81,8 @@ func TestAuth(t *testing.T) {
 		{"scheme only", "Bearer", http.StatusUnauthorized},
 		{"empty token", "Bearer    ", http.StatusUnauthorized},
 		{"token with suffix", "Bearer " + testToken + "x", http.StatusUnauthorized},
-		{"correct", "Bearer " + testToken, http.StatusNotImplemented}, // passes auth, M2 stub
-		{"lowercase scheme", "bearer " + testToken, http.StatusNotImplemented},
+		{"correct", "Bearer " + testToken, http.StatusNoContent}, // passes auth, text copied
+		{"lowercase scheme", "bearer " + testToken, http.StatusNoContent},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,21 +121,21 @@ func TestRateLimit_BlocksAfterFiveFailures_EvenWithCorrectToken(t *testing.T) {
 	}
 
 	// A different device on the LAN is unaffected.
-	if rec := do(h, "POST", "/v0/text", "Bearer "+testToken, "192.168.29.78"); rec.Code != http.StatusNotImplemented {
-		t.Fatalf("other client: status = %d, want 501", rec.Code)
+	if rec := do(h, "POST", "/v0/text", "Bearer "+testToken, "192.168.29.78"); rec.Code != http.StatusNoContent {
+		t.Fatalf("other client: status = %d, want 204", rec.Code)
 	}
 
 	// After the refill period the blocked client may try again.
 	clk.Advance(12 * time.Second)
-	if rec := do(h, "POST", "/v0/text", "Bearer "+testToken, attacker); rec.Code != http.StatusNotImplemented {
-		t.Fatalf("after 12s with correct token: status = %d, want 501", rec.Code)
+	if rec := do(h, "POST", "/v0/text", "Bearer "+testToken, attacker); rec.Code != http.StatusNoContent {
+		t.Fatalf("after 12s with correct token: status = %d, want 204", rec.Code)
 	}
 }
 
 func TestSuccessfulRequestsAreNeverLimited(t *testing.T) {
 	h, _ := newTestServer(t)
 	for i := 0; i < 100; i++ {
-		if rec := do(h, "POST", "/v0/text", "Bearer "+testToken, "192.168.29.78"); rec.Code != http.StatusNotImplemented {
+		if rec := do(h, "POST", "/v0/text", "Bearer "+testToken, "192.168.29.78"); rec.Code != http.StatusNoContent {
 			t.Fatalf("request %d: status = %d", i, rec.Code)
 		}
 	}

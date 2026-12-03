@@ -2,7 +2,7 @@
 
 Phone → Windows laptop, zero-click. Share text from Android; it is already on the laptop clipboard when you press Ctrl+V. Files land in a folder.
 
-Status: **M1 done**: server, `/v0/ping`, bearer-token auth, failed-auth rate limiting, request logging. `/v0/text` and `/v0/file` require auth but answer `501` until M2 and M4. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+Status: **M2**: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker, raw Win32, retry while another app holds the clipboard, 503 after 2 s). Sensitive mode (`X-Beam-Sensitive`) answers 501 until M3; `/v0/file` answers 501 until M4. Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
 
 ## Run it (Windows, from the repo root)
 
@@ -14,6 +14,12 @@ go build -o beam.exe ./cmd/beam
 ```
 
 The firewall rule from `scripts/m0-firewall.ps1` (TCP 53318, LocalSubnet) still applies.
+
+Real-clipboard tests (they overwrite whatever you have copied, so they're opt-in):
+
+```
+$env:BEAM_CLIPBOARD_TEST=1; go test ./internal/clipboard/ -v; Remove-Item Env:BEAM_CLIPBOARD_TEST
+```
 
 | Doc | What it answers |
 |---|---|

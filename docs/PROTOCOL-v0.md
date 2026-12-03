@@ -23,12 +23,16 @@ Body: UTF-8, at most 64 KiB, must be valid UTF-8.
 | Status | When |
 |---|---|
 | 204 | Text is now on the clipboard |
-| 400 | Invalid UTF-8 or empty body |
+| 400 | Empty body, invalid UTF-8, or a NUL byte (the Windows clipboard would cut the text at the NUL) |
 | 401 | Missing or wrong token |
 | 413 | Body over 64 KiB |
 | 415 | Wrong content type |
 | 429 | Too many failed auth attempts from this IP |
-| 503 | Clipboard busy for more than 2 s (retry is safe: the operation is idempotent) |
+| 501 | `X-Beam-Sensitive: 1` before M3. Refused rather than ignored: copying a secret without its protections would be worse than failing |
+| 503 | Clipboard busy for more than 2 s, with `Retry-After: 1` (retry is safe: the operation is idempotent) |
+| 500 | Unexpected Win32 failure (logged on the laptop) |
+
+Validation happens before the clipboard is touched, so a rejected request never overwrites what you had copied. The text itself is never logged; only its size and timings are.
 
 ## POST /v0/file
 | Header | Required | Meaning |

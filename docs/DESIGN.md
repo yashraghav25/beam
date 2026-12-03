@@ -130,6 +130,9 @@ beam/
 | D3 | Plain HTTP + token in v0 | The UX loop and Windows internals are the risky parts, so prove them first. TLS is orthogonal | v1. Check whether HTTP Shortcuts can **pin** a self-signed cert or can only "trust all". If it's only "trust all", real pinning waits for the native app |
 | D4 | Raw Win32 clipboard, no wrapper library | Sensitive-mode formats need `RegisterClipboardFormat` | — |
 | D5 | Notifications are async and best-effort | Toast libraries that shell out to PowerShell add about 300 ms or more. That cost must never sit in the request path | v1 tray work |
+| D1a | (M2) Win32 via the standard library's `syscall` package, not `golang.org/x/sys/windows`. Zero third-party dependencies | `user32`/`kernel32` are KnownDLLs, so the DLL-hijacking protection that x/sys adds isn't needed for them, and the dependency bought nothing else here | If beam needs a DLL that isn't a KnownDLL |
+| D1b | (M2) Interfaces are declared where they're used (`server.Clipboard`), not in a central `sink` package | Go idiom: the consumer defines the interface. One less package; the fake lives in `clipboard` | — |
+| D1c | (M2) beam opens the clipboard with its own hidden message-only window, not `hwnd 0` | Measured on Windows 11, with beam and a second process each opening the clipboard with no window or their own window: **no window → no window: beam GOT IN while the other held it**; every combination with at least one real window: beam correctly waited (BUSY at the 300 ms deadline) and recovered. Within one process, `hwnd 0` opens aren't exclusive either. Copied text survives beam exiting. Enforced by `TestBusy` | If Windows changes clipboard locking; rerun the opt-in clipboard tests on new Windows versions |
 | D6 | qrxfer is a separate Go module | Experimental dependencies (raptorgo needs Go ≥ 1.26, plus QR libraries) shouldn't leak into beam | If qrxfer graduates into beam |
 
 ## 8. Milestones

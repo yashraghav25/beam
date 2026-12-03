@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/yashraghav25/beam/internal/clipboard"
 	"github.com/yashraghav25/beam/internal/config"
 	"github.com/yashraghav25/beam/internal/netinfo"
 	"github.com/yashraghav25/beam/internal/server"
@@ -87,11 +88,23 @@ func newLogger(json bool) *slog.Logger {
 }
 
 func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, stdout io.Writer) error {
+	clip, err := clipboard.NewSystem()
+	switch {
+	case errors.Is(err, clipboard.ErrUnsupported):
+		// Lets you develop and run beam on Linux/WSL; text just goes to an in-memory fake.
+		log.Warn("no system clipboard on this OS; received text is kept in memory only (dev mode)")
+		clip = &clipboard.Fake{}
+	case err != nil:
+		return fmt.Errorf("starting clipboard: %w", err)
+	}
+	defer clip.Close()
+
 	srv := server.New(server.Options{
-		Name:    cfg.Name,
-		Version: version,
-		Token:   cfg.Token,
-		Logger:  log,
+		Name:      cfg.Name,
+		Version:   version,
+		Token:     cfg.Token,
+		Logger:    log,
+		Clipboard: clip,
 	})
 	httpSrv := server.NewHTTPServer(srv.Handler())
 
