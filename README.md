@@ -2,7 +2,18 @@
 
 Phone → Windows laptop, zero-click. Share text from Android; it is already on the laptop clipboard when you press Ctrl+V. Files land in a folder.
 
-Status: **M0 (network de-risk).** Tools: `tools/m0probe` (phone-in-browser reachability and HTTP throughput probe) and `scripts/m0-firewall.ps1`. Steps: [docs/SETUP-v0.md §1](docs/SETUP-v0.md). Results go in [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+Status: **M1 done**: server, `/v0/ping`, bearer-token auth, failed-auth rate limiting, request logging. `/v0/text` and `/v0/file` require auth but answer `501` until M2 and M4. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+
+## Run it (Windows, from the repo root)
+
+```
+go test -race ./...          # needs cgo for -race; plain `go test ./...` also works
+go build -o beam.exe ./cmd/beam
+.\beam.exe                   # first run creates %AppData%\beam\config.json with a new token
+.\beam.exe token             # prints the token (the only place it is ever shown)
+```
+
+The firewall rule from `scripts/m0-firewall.ps1` (TCP 53318, LocalSubnet) still applies.
 
 | Doc | What it answers |
 |---|---|

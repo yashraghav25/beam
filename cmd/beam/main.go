@@ -1,0 +1,152 @@
+// Command beam receives text and files from your phone over the LAN.
+//
+// Usage:
+//
+//	beam [flags] [serve]   run the server (default)
+//	beam [flags] token     print the bearer token to paste into the phone
+//
+// Flags go BEFORE the command: beam -config my.json token
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/yashraghav25/beam/internal/config"
+	"github.com/yashraghav25/beam/internal/netinfo"
+	"github.com/yashraghav25/beam/internal/server"
+)
+
+// version is overridden at release build time:
+//
+//	go build -ldflags "-X main.version=0.1.0" ./cmd/beam
+var version = "0.1.0-dev"
+
+func main() {
+	// All real work happens in run, which returns an error. main is the only place that
+	// decides the exit code, so deferred cleanups in run always execute (os.Exit skips defers).
+	if err := run(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "beam:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("beam", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "config file (default: %AppData%\\beam\\config.json)")
+	port := fs.Int("port", 0, "override the port from the config file")
+	jsonLogs := fs.Bool("log-json", false, "log as JSON instead of text")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	path := *cfgPath
+	if path == "" {
+		var err error
+		if path, err = config.DefaultPath(); err != nil {
+			return err
+		}
+	}
+	cfg, created, err := config.LoadOrCreate(path)
+	if err != nil {
+		return err
+	}
+	if *port != 0 {
+		cfg.Port = *port // override for this run only; not saved
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	}
+
+	switch cmd := fs.Arg(0); cmd {
+	case "", "serve":
+		return serve(cfg, path, created, newLogger(*jsonLogs), stdout)
+	case "token":
+		// The ONLY place the token is ever printed. Never in logs, never in the startup banner.
+		fmt.Fprintln(stdout, cfg.Token)
+		return nil
+	default:
+		return fmt.Errorf("unknown command %q (want: serve, token)", cmd)
+	}
+}
+
+func newLogger(json bool) *slog.Logger {
+	if json {
+		return slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, nil))
+}
+
+func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, stdout io.Writer) error {
+	srv := server.New(server.Options{
+		Name:    cfg.Name,
+		Version: version,
+		Token:   cfg.Token,
+		Logger:  log,
+	})
+	httpSrv := server.NewHTTPServer(srv.Handler())
+
+	// Bind before printing the banner, so "port in use" fails before we advertise a URL.
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
+	if err != nil {
+		return fmt.Errorf("listening on port %d: %w", cfg.Port, err)
+	}
+
+	printBanner(stdout, cfg, cfgPath, created)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	// Serve blocks, so it runs on its own goroutine. Its error comes back on a channel instead
+	// of log.Fatal inside the goroutine (which would skip every deferred cleanup).
+	// Buffered (size 1) so the goroutine can always send and exit, even if nobody receives.
+	errCh := make(chan error, 1)
+	go func() { errCh <- httpSrv.Serve(ln) }()
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("server stopped: %w", err)
+	case <-ctx.Done():
+		log.Info("shutting down")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool) {
+	fmt.Fprintf(w, "beam %s  (%s)\n", version, cfg.Name)
+	fmt.Fprintf(w, "config: %s\n", cfgPath)
+	if created {
+		fmt.Fprintln(w, "first run: generated a new token. Show it with:  beam token")
+	}
+	fmt.Fprintln(w, "listening on:")
+	cands, err := netinfo.Candidates()
+	if err != nil {
+		fmt.Fprintf(w, "  (could not list interfaces: %v)\n", err)
+	}
+	for _, c := range cands {
+		note := ""
+		if c.Virtual {
+			note = "   <- virtual adapter, probably not this one"
+		}
+		fmt.Fprintf(w, "  http://%s:%d   [%s]%s\n", c.IP, cfg.Port, c.Interface, note)
+	}
+	fmt.Fprintln(w, "Ctrl+C to stop.")
+}
