@@ -28,6 +28,22 @@ type Config struct {
 	Name  string `json:"name"`  // shown by /v0/ping so the phone knows which laptop answered
 	Port  int    `json:"port"`  // TCP port to listen on
 	Token string `json:"token"` // bearer token the phone must send; base64url, no padding
+
+	// DownloadDir is where received files go. Optional: empty means the default,
+	// Downloads\beam in your user folder (see ResolvedDownloadDir). Must be absolute if set.
+	DownloadDir string `json:"download_dir,omitempty"`
+}
+
+// ResolvedDownloadDir returns DownloadDir, or the default if it's empty.
+func (c Config) ResolvedDownloadDir() (string, error) {
+	if c.DownloadDir != "" {
+		return c.DownloadDir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locating home folder: %w", err)
+	}
+	return filepath.Join(home, "Downloads", "beam"), nil
 }
 
 // DefaultPath returns the config file location for the current user.
@@ -91,6 +107,9 @@ func (c Config) Validate() error {
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("port %d out of range 1..65535", c.Port)
+	}
+	if c.DownloadDir != "" && !filepath.IsAbs(c.DownloadDir) {
+		return fmt.Errorf("download_dir must be an absolute path, got %q", c.DownloadDir)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(c.Token)
 	if err != nil || len(raw) != tokenBytes {

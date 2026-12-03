@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yashraghav25/beam/internal/clipboard"
+	"github.com/yashraghav25/beam/internal/store"
 )
 
 const testToken = "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5" // any string works for the server
@@ -21,9 +22,26 @@ func newTestServer(t *testing.T) (http.Handler, *fakeClock) {
 }
 
 func newTestServerWithClip(t *testing.T) (http.Handler, *fakeClock, *clipboard.Fake) {
+	env := newTestEnv(t)
+	return env.h, env.clk, env.clip
+}
+
+// testEnv is a server wired to a fake clipboard and a real file store in a temp folder.
+type testEnv struct {
+	h     http.Handler
+	clk   *fakeClock
+	clip  *clipboard.Fake
+	store *store.Store
+}
+
+func newTestEnv(t *testing.T) testEnv {
 	t.Helper()
 	clk := newFakeClock()
 	clip := &clipboard.Fake{}
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := New(Options{
 		Name:      "test-laptop",
 		Version:   "test",
@@ -31,8 +49,9 @@ func newTestServerWithClip(t *testing.T) (http.Handler, *fakeClock, *clipboard.F
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)), // keep test output clean
 		Now:       clk.Now,
 		Clipboard: clip,
+		Files:     st,
 	})
-	return s.Handler(), clk, clip
+	return testEnv{h: s.Handler(), clk: clk, clip: clip, store: st}
 }
 
 // do sends one request from a given client IP and returns the recorded response.

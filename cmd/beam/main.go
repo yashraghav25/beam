@@ -25,6 +25,7 @@ import (
 	"github.com/yashraghav25/beam/internal/config"
 	"github.com/yashraghav25/beam/internal/netinfo"
 	"github.com/yashraghav25/beam/internal/server"
+	"github.com/yashraghav25/beam/internal/store"
 )
 
 // version is overridden at release build time:
@@ -88,6 +89,23 @@ func newLogger(json bool) *slog.Logger {
 }
 
 func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, stdout io.Writer) error {
+	// Bind the port FIRST. Besides failing early with "port in use", holding the port proves no
+	// other beam is running, which store.New relies on when it deletes leftover .part files.
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
+	if err != nil {
+		return fmt.Errorf("listening on port %d: %w", cfg.Port, err)
+	}
+	defer ln.Close() // no-op once Serve owns it; closes it if we fail before serving
+
+	dir, err := cfg.ResolvedDownloadDir()
+	if err != nil {
+		return err
+	}
+	files, err := store.New(dir)
+	if err != nil {
+		return err
+	}
+
 	clip, err := clipboard.NewSystem(log)
 	switch {
 	case errors.Is(err, clipboard.ErrUnsupported):
@@ -105,16 +123,11 @@ func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, st
 		Token:     cfg.Token,
 		Logger:    log,
 		Clipboard: clip,
+		Files:     files,
 	})
 	httpSrv := server.NewHTTPServer(srv.Handler())
 
-	// Bind before printing the banner, so "port in use" fails before we advertise a URL.
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
-	if err != nil {
-		return fmt.Errorf("listening on port %d: %w", cfg.Port, err)
-	}
-
-	printBanner(stdout, cfg, cfgPath, created)
+	printBanner(stdout, cfg, cfgPath, created, files.Dir())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -143,9 +156,10 @@ func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, st
 	return nil
 }
 
-func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool) {
+func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool, filesDir string) {
 	fmt.Fprintf(w, "beam %s  (%s)\n", version, cfg.Name)
 	fmt.Fprintf(w, "config: %s\n", cfgPath)
+	fmt.Fprintf(w, "files:  %s\n", filesDir)
 	if created {
 		fmt.Fprintln(w, "first run: generated a new token. Show it with:  beam token")
 	}

@@ -30,7 +30,7 @@ Do §1 **before writing any code**. If the phone can't reach the laptop, nothing
 
 **Shortcut "Beam secret":** duplicate "Beam text" (long-press it → Duplicate), rename the copy, and add one more request header: `X-Beam-Sensitive` with the value `1` (exactly `1`; anything else is rejected with 400). Use it for passwords and OTPs: the text stays out of Win+V history and cloud clipboard and is cleared after 30 s, unless you've copied something newer by then. Until v1 adds TLS the text still crosses your Wi-Fi unencrypted, so prefer your home network.
 
-**Shortcut "Beam file":** body type = file from the share dialogue, `POST /v0/file`, with `X-Beam-Filename` set to the shared file's name. Check that the app actually sends `Content-Length` rather than chunked encoding. If it doesn't, that's a protocol decision to revisit, not a bug to work around silently.
+**Shortcut "Beam file":** `POST http://<laptop-ip>:53318/v0/file`, header `Authorization: Bearer <token>`, and a **form (multipart)** request body with one parameter of type **file** named `file`, taking its value from the shared file. A multipart form carries the file's own name, so photos arrive as `IMG_….jpg`. Enable receiving shared files for the shortcut (file sharing, not text). beam's log line `file saved … mbps=…` shows the speed; compare it with the M0 baseline (126 Mbps). If the app ever sends without `Content-Length` (chunked), beam answers 411; tell me and we revisit, rather than working around it silently.
 
 ## 3. Known v0 pain points (each one motivates v1)
 - **The laptop's IP changes** (DHCP, hotspot), so you have to edit the shortcuts. → v1 adds QR re-pairing and mDNS.

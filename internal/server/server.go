@@ -2,7 +2,7 @@
 //
 // M1: GET /v0/ping, bearer-token auth, failed-auth rate limiting, request logging.
 // M2: POST /v0/text puts text on the clipboard (text.go).
-// POST /v0/file exists behind auth but answers 501 until M4.
+// M4: POST /v0/file streams a file into the download folder (file.go).
 package server
 
 import (
@@ -30,6 +30,7 @@ type Options struct {
 	Logger    *slog.Logger
 	Now       func() time.Time // nil = time.Now; tests inject a fake clock
 	Clipboard Clipboard        // required
+	Files     FileStore        // required
 }
 
 type Server struct {
@@ -41,12 +42,16 @@ type Server struct {
 	now       func() time.Time
 	started   time.Time
 	clip      Clipboard
+	files     FileStore
 }
 
 func New(o Options) *Server {
 	if o.Clipboard == nil {
 		// A wiring bug in main, not a runtime condition: fail immediately and loudly.
 		panic("server.New: Options.Clipboard is required")
+	}
+	if o.Files == nil {
+		panic("server.New: Options.Files is required")
 	}
 	now := o.Now
 	if now == nil {
@@ -65,6 +70,7 @@ func New(o Options) *Server {
 		now:       now,
 		started:   now(),
 		clip:      o.Clipboard,
+		files:     o.Files,
 	}
 }
 
@@ -77,7 +83,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v0/ping", s.handlePing)
 	mux.Handle("POST /v0/text", s.requireAuth(http.HandlerFunc(s.handleText)))
-	mux.Handle("POST /v0/file", s.requireAuth(http.HandlerFunc(notImplemented)))
+	mux.Handle("POST /v0/file", s.requireAuth(http.HandlerFunc(s.handleFile)))
 	return s.logRequests(mux)
 }
 
@@ -100,10 +106,6 @@ func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
 		"api":      "v0",
 		"uptime_s": int64(s.now().Sub(s.started).Seconds()),
 	})
-}
-
-func notImplemented(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotImplemented, "not implemented yet")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

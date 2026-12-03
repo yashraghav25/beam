@@ -87,15 +87,20 @@ beam/
 - **Honesty clause:** in v0 the data travels over plain HTTP. Sensitive mode in v0 protects the *laptop side* (history, cloud sync, lingering clipboard), **not the network**. Don't beam real passwords until v1 TLS. See §6.
 
 ### 4.3 Files on Windows
-- **Streaming.** Write to `<downloads>\.beam-partial\<random>.part` through an `io.MultiWriter` into a SHA-256 hasher, so the file is hashed in the same pass. Then `fsync`, close, and `os.Rename` to the final name. Rename within one volume is atomic, so other programs never see a half-written file.
-- **Client disconnect** (the body read errors out) → delete the `.part` file and log it.
+- **Streaming.** Write to `<downloads>\.beam-partial\<random>.part` through an `io.MultiWriter` into a SHA-256 hasher, so the file is hashed in the same pass. Then `fsync`, close, and publish under the final name. Measured in M4: a 500 MB upload peaks at ~8 MB of beam memory.
+- **Publishing never overwrites (M4).** `os.Link(part, final)` creates the final name atomically and *fails if it exists*, so "is the name free?" and "take it" are one step two concurrent uploads can't race on; then the `.part` name is removed. FAT32/exFAT have no hard links, so there beam falls back to check-then-`Rename` under a mutex (safe against other beam uploads). Tested with 20 concurrent uploads of the same name under `-race`.
+- **Client disconnect or stall** (the body read errors out, or no bytes for 30 s via a per-read deadline) → delete the `.part` file and log it. Leftover `.part` files from a crash are swept at startup, which is only safe because beam binds its port first (one beam at a time).
+- **Two upload styles (M4):** raw body + optional `X-Beam-Filename`, or `multipart/form-data` read with `multipart.Reader.NextPart` (streams; `ParseMultipartForm` would spool the file to a temp file first).
+- **Download folder:** `download_dir` in config.json, default `%USERPROFILE%\Downloads\beam`.
 - **Filename sanitization.** This is a security boundary, so treat it as one:
   - Take the basename after treating both `/` and `\` as separators (blocks `..\..\` traversal).
   - Remove control characters and `< > : " / \ | ? *`. **The colon matters most:** `a.txt:evil` writes an NTFS alternate data stream.
   - Trim trailing dots and spaces, because Windows silently drops them.
   - Reject device names (`CON PRN AUX NUL COM1–9 LPT1–9`) **even with an extension**: `CON.txt` is still the console device.
-  - Cap the name at 200 bytes. If nothing is left, use `beam-<unix-ts>`.
-  - Final check: the resolved path must still be inside the downloads directory.
+  - Superscript device numbers (`COM¹`, `LPT²`) are devices too.
+  - Cap the name at 200 bytes, keeping the extension and never splitting a UTF-8 character. If nothing is left, use `beam-YYYYMMDD-HHMMSS`.
+  - **Extension from the bytes, not the label (M4 fix).** The first phone test saved camera JPEGs and a PDF as `.txt`, because the client labelled them `text/plain`. The first 512 bytes are captured in the same `MultiWriter` pass and run through `http.DetectContentType` (WHATWG MIME sniffing); the declared type is only a fallback, and unknown binary gets no extension rather than a wrong one. The user's own extension is never changed.
+  - Final check: the resolved path must still be inside the downloads directory. Fuzzed (`FuzzSanitize`): ~950k random names, every invariant held.
   - On a name collision, use `name (1).ext`, `name (2).ext`, …
 - **Size.** Require `Content-Length`, enforce a configurable maximum (default 4 GiB), and check free disk space before you start writing.
 

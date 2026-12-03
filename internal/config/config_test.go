@@ -43,6 +43,7 @@ func TestLoadOrCreate_BrokenFileIsAnErrorNotARegeneration(t *testing.T) {
 		"bad port":      `{"name":"x","port":70000,"token":"` + mustToken(t) + `"}`,
 		"short token":   `{"name":"x","port":53318,"token":"abc"}`,
 		"empty name":    `{"name":"","port":53318,"token":"` + mustToken(t) + `"}`,
+		"relative dir":  `{"name":"x","port":53318,"token":"` + mustToken(t) + `","download_dir":"rel/dir"}`,
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -110,4 +111,28 @@ func mustToken(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return tok
+}
+
+func TestDownloadDir(t *testing.T) {
+	tok := mustToken(t)
+	abs := filepath.Join(t.TempDir(), "incoming")
+
+	// An M1-era config file (no download_dir) must still load: the field is optional.
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"name":"x","port":53318,"token":"`+tok+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := LoadOrCreate(path)
+	if err != nil {
+		t.Fatalf("old config without download_dir: %v", err)
+	}
+	def, err := cfg.ResolvedDownloadDir()
+	if err != nil || !filepath.IsAbs(def) || filepath.Base(def) != "beam" {
+		t.Fatalf("default dir = %q, err = %v", def, err)
+	}
+
+	cfg.DownloadDir = abs
+	if got, _ := cfg.ResolvedDownloadDir(); got != abs {
+		t.Fatalf("custom dir = %q, want %q", got, abs)
+	}
 }

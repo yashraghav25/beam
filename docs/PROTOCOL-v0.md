@@ -34,13 +34,18 @@ Body: UTF-8, at most 64 KiB, must be valid UTF-8.
 Validation happens before the clipboard is touched, so a rejected request never overwrites what you had copied. The text itself is never logged; only its size and timings are.
 
 ## POST /v0/file
+Two body styles are accepted (changed in M4: HTTP Shortcuts can't easily put the shared file's name in a header, but a multipart form carries it):
+
+- **Raw:** the body is the file. Name from `X-Beam-Filename`.
+- **`multipart/form-data`:** an ordinary form upload. The first part with a filename is the file; other fields are skipped. The file is streamed, never buffered.
+
 | Header | Required | Meaning |
 |---|---|---|
-| `Content-Length` | yes | exact size in bytes; chunked transfer encoding is rejected |
-| `X-Beam-Filename` | yes | percent-encoded UTF-8 file name; sanitized server-side |
-| `X-Beam-SHA256` | no | hex; if present, a mismatch → 422 and the file is discarded |
+| `Content-Length` | yes | size of the body (for multipart: the whole form). Chunked transfer encoding is rejected with 411 |
+| `X-Beam-Filename` | no (raw only) | percent-encoded UTF-8 file name; sanitized server-side. Without a usable name the file is called `beam-YYYYMMDD-HHMMSS`. The extension comes from the **content** (magic bytes: JPEG, PNG, PDF, MP4, ZIP, …), falling back to `Content-Type` only when sniffing can't tell, because clients mislabel (an Android app sent JPEGs as `text/plain`). A name without an extension gets one the same way; a name with one is never changed |
+| `X-Beam-SHA256` | no | 64 hex characters; if present, a mismatch → 422 and the file is discarded |
 
-Body: raw file bytes.
+Limits: 4 GiB per file. An upload that sends nothing for 30 s is dropped (idle timeout; slow but moving uploads are fine).
 
 Response `201 application/json`:
 ```
@@ -50,12 +55,15 @@ The returned `name` is the **final, sanitized** name, which may differ from what
 
 | Status | When |
 |---|---|
-| 201 | Stored, fsynced, renamed |
-| 400 | Missing or invalid filename header |
+| 201 | Stored, fsynced, published under its final name |
+| 400 | Invalid `X-Beam-SHA256` or percent-encoding, malformed multipart / no file part, or the upload was incomplete (phone disconnected or stalled) |
 | 411 | No Content-Length |
-| 413 | Over the configured maximum |
+| 413 | Over 4 GiB |
 | 422 | Hash mismatch |
-| 507 | Not enough disk space |
+| 507 | Not enough disk space (beam always leaves at least 512 MiB free) |
+| 500 | Unexpected disk error (logged on the laptop) |
+
+Every failure deletes the partial file: the download folder only ever contains complete, verified files. An existing file is never overwritten: a second `photo.jpg` becomes `photo (1).jpg`.
 
 Not resumable in v0. A dropped connection means resending the whole file (v2 fixes this with chunks plus a "have" bitmap).
 
