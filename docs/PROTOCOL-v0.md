@@ -15,7 +15,7 @@ Deliberately reveals nothing beyond the fact that beam is running.
 | Header | Required | Meaning |
 |---|---|---|
 | `Content-Type` | yes | `text/plain; charset=utf-8` |
-| `X-Beam-Sensitive` | no | `1` = exclude from clipboard history and cloud clipboard, clear after TTL |
+| `X-Beam-Sensitive` | no | `1` = keep out of Win+V history and cloud clipboard, and clear after 30 s if still on the clipboard. `0` or absent = normal. Any other value → 400 |
 | `X-Beam-Sent-At` | no | epoch ms on the phone, used for latency logging only |
 
 Body: UTF-8, at most 64 KiB, must be valid UTF-8.
@@ -23,12 +23,11 @@ Body: UTF-8, at most 64 KiB, must be valid UTF-8.
 | Status | When |
 |---|---|
 | 204 | Text is now on the clipboard |
-| 400 | Empty body, invalid UTF-8, or a NUL byte (the Windows clipboard would cut the text at the NUL) |
+| 400 | Empty body, invalid UTF-8, a NUL byte (the Windows clipboard would cut the text at the NUL), or an `X-Beam-Sensitive` value other than `0`/`1` (a typo must never copy a secret as ordinary text) |
 | 401 | Missing or wrong token |
 | 413 | Body over 64 KiB |
 | 415 | Wrong content type |
 | 429 | Too many failed auth attempts from this IP |
-| 501 | `X-Beam-Sensitive: 1` before M3. Refused rather than ignored: copying a secret without its protections would be worse than failing |
 | 503 | Clipboard busy for more than 2 s, with `Retry-After: 1` (retry is safe: the operation is idempotent) |
 | 500 | Unexpected Win32 failure (logged on the laptop) |
 

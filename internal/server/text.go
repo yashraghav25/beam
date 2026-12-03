@@ -19,13 +19,17 @@ const (
 	maxTextBytes     = 64 << 10         // 64 KiB: a lot of text, still tiny in memory
 	textReadTimeout  = 10 * time.Second // 64 KiB arrives in milliseconds on your LAN; 10 s is generous
 	clipboardTimeout = 2 * time.Second  // how long we wait for a busy clipboard before 503
+
+	// sensitiveClearAfter: how long a secret stays on the clipboard before beam clears it (only
+	// if it's still there and nothing newer was copied). Long enough to switch apps and paste.
+	sensitiveClearAfter = 30 * time.Second
 )
 
 // Clipboard is the only thing the server needs from a clipboard. It's declared HERE, where it
 // is used, rather than in the clipboard package: in Go the consumer defines the interface. Tests
 // pass clipboard.Fake; production passes the Windows worker. Neither needs to know about this.
 type Clipboard interface {
-	SetText(ctx context.Context, text string) error
+	SetText(ctx context.Context, text string, opt clipboard.Options) error
 }
 
 // handleText implements POST /v0/text (docs/PROTOCOL-v0.md). Checks run cheapest-first, and
@@ -40,10 +44,15 @@ func (s *Server) handleText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be text/plain; charset=utf-8")
 		return
 	}
-	if r.Header.Get("X-Beam-Sensitive") == "1" {
-		// Refuse instead of silently ignoring: copying a password WITHOUT the protections the
-		// header asks for (no clipboard history, auto-clear) would be worse than failing.
-		writeError(w, http.StatusNotImplemented, "sensitive mode arrives in M3; text was not copied")
+	var opt clipboard.Options
+	switch r.Header.Get("X-Beam-Sensitive") {
+	case "", "0":
+	case "1":
+		opt = clipboard.Options{Sensitive: true, ClearAfter: sensitiveClearAfter}
+	default:
+		// Strict on purpose: a typo like "true" or "yes" must not silently copy a password as
+		// ordinary text, without its protections.
+		writeError(w, http.StatusBadRequest, `X-Beam-Sensitive must be "0" or "1"`)
 		return
 	}
 
@@ -73,7 +82,7 @@ func (s *Server) handleText(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), clipboardTimeout)
 	defer cancel()
 	start := time.Now()
-	err = s.clip.SetText(ctx, string(body))
+	err = s.clip.SetText(ctx, string(body), opt)
 	clipMs := float64(time.Since(start).Microseconds()) / 1000
 
 	if err != nil {
@@ -89,7 +98,7 @@ func (s *Server) handleText(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log sizes and timings, never the text itself.
-	attrs := []any{"bytes", len(body), "clipboard_ms", clipMs}
+	attrs := []any{"bytes", len(body), "sensitive", opt.Sensitive, "clipboard_ms", clipMs}
 	if sent, ok := sentAtMillis(r); ok {
 		// Phone clock vs laptop clock: only as good as their NTP sync (tens of ms). A rough
 		// end-to-end number; clipboard_ms above is the exact laptop-side cost.

@@ -98,14 +98,48 @@ func TestText_ExactlyAtLimitIsAccepted(t *testing.T) {
 	}
 }
 
-func TestText_SensitiveIsRefusedUntilM3(t *testing.T) {
-	h, _, clip := newTestServerWithClip(t)
-	rec := postText(h, "text/plain", "hunter2", map[string]string{"X-Beam-Sensitive": "1"})
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501", rec.Code)
+func TestText_SensitiveHeader(t *testing.T) {
+	cases := []struct {
+		value     string
+		want      int
+		sensitive bool
+	}{
+		{"", http.StatusNoContent, false}, // header absent
+		{"0", http.StatusNoContent, false},
+		{"1", http.StatusNoContent, true},
+		{"true", http.StatusBadRequest, false}, // typos must not silently copy a secret as ordinary text
+		{"yes", http.StatusBadRequest, false},
+		{" 1", http.StatusBadRequest, false},
 	}
-	if len(clip.Texts()) != 0 {
-		t.Fatal("sensitive text must not be copied without sensitive-mode protections")
+	for _, tc := range cases {
+		t.Run("value="+tc.value, func(t *testing.T) {
+			h, _, clip := newTestServerWithClip(t)
+			extra := map[string]string{}
+			if tc.value != "" {
+				extra["X-Beam-Sensitive"] = tc.value
+			}
+			rec := postText(h, "text/plain", "hunter2", extra)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
+			}
+			items := clip.Items()
+			if tc.want != http.StatusNoContent {
+				if len(items) != 0 {
+					t.Fatal("rejected request must not touch the clipboard")
+				}
+				return
+			}
+			if len(items) != 1 {
+				t.Fatalf("clipboard writes = %d, want 1", len(items))
+			}
+			want := clipboard.Options{}
+			if tc.sensitive {
+				want = clipboard.Options{Sensitive: true, ClearAfter: sensitiveClearAfter}
+			}
+			if items[0].Opt != want {
+				t.Fatalf("options = %+v, want %+v", items[0].Opt, want)
+			}
+		})
 	}
 }
 

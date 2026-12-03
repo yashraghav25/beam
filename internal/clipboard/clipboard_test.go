@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestNormalizeNewlines(t *testing.T) {
@@ -27,20 +28,22 @@ func TestNormalizeNewlines(t *testing.T) {
 func TestFake(t *testing.T) {
 	var f Fake
 	ctx := context.Background()
-	if err := f.SetText(ctx, "a"); err != nil {
+	secret := Options{Sensitive: true, ClearAfter: 30 * time.Second}
+	if err := f.SetText(ctx, "a", secret); err != nil {
 		t.Fatal(err)
 	}
 	f.SetErr(ErrBusy)
-	if err := f.SetText(ctx, "b"); !errors.Is(err, ErrBusy) {
+	if err := f.SetText(ctx, "b", Options{}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("err = %v, want ErrBusy", err)
 	}
 	f.SetErr(nil)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := f.SetText(cancelled, "c"); !errors.Is(err, ErrBusy) {
+	if err := f.SetText(cancelled, "c", Options{}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("cancelled ctx: err = %v, want ErrBusy", err)
 	}
-	if got := f.Texts(); len(got) != 1 || got[0] != "a" {
-		t.Fatalf("Texts() = %q, want [a]", got)
+	items := f.Items()
+	if len(items) != 1 || items[0].Text != "a" || items[0].Opt != secret {
+		t.Fatalf("Items() = %+v, want one sensitive item \"a\"", items)
 	}
 }

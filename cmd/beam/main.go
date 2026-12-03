@@ -88,7 +88,7 @@ func newLogger(json bool) *slog.Logger {
 }
 
 func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, stdout io.Writer) error {
-	clip, err := clipboard.NewSystem()
+	clip, err := clipboard.NewSystem(log)
 	switch {
 	case errors.Is(err, clipboard.ErrUnsupported):
 		// Lets you develop and run beam on Linux/WSL; text just goes to an in-memory fake.

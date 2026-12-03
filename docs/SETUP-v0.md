@@ -28,7 +28,7 @@ Do §1 **before writing any code**. If the phone can't reach the laptop, nothing
 - Body: the `shared` variable.
 - Response handling: show a toast on success, show the error body on failure.
 
-**Shortcut "Beam secret":** same as above, plus the header `X-Beam-Sensitive: 1`.
+**Shortcut "Beam secret":** duplicate "Beam text" (long-press it → Duplicate), rename the copy, and add one more request header: `X-Beam-Sensitive` with the value `1` (exactly `1`; anything else is rejected with 400). Use it for passwords and OTPs: the text stays out of Win+V history and cloud clipboard and is cleared after 30 s, unless you've copied something newer by then. Until v1 adds TLS the text still crosses your Wi-Fi unencrypted, so prefer your home network.
 
 **Shortcut "Beam file":** body type = file from the share dialogue, `POST /v0/file`, with `X-Beam-Filename` set to the shared file's name. Check that the app actually sends `Content-Length` rather than chunked encoding. If it doesn't, that's a protocol decision to revisit, not a bug to work around silently.
 

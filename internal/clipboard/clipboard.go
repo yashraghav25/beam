@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
 var (
@@ -20,11 +21,21 @@ var (
 	ErrUnsupported = errors.New("system clipboard not supported on this OS")
 )
 
+// Options controls how a piece of text is placed on the clipboard.
+type Options struct {
+	// Sensitive marks the text so Windows keeps it out of clipboard history (Win+V) and cloud
+	// clipboard sync, and asks well-behaved clipboard managers to ignore it.
+	Sensitive bool
+	// ClearAfter, if > 0 and Sensitive is set, clears the clipboard after this long, but ONLY if
+	// it still holds this exact text. If you've copied anything since, it's left alone.
+	ClearAfter time.Duration
+}
+
 // System is what beam needs from a clipboard.
 type System interface {
 	// SetText replaces the clipboard contents with text. It returns ErrBusy (possibly wrapped)
 	// if it couldn't get the clipboard before ctx expired. text must not contain NUL bytes.
-	SetText(ctx context.Context, text string) error
+	SetText(ctx context.Context, text string, opt Options) error
 	Close() error
 }
 

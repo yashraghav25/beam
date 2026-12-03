@@ -6,15 +6,21 @@ import (
 	"sync"
 )
 
+// Item is one SetText call as the Fake recorded it.
+type Item struct {
+	Text string
+	Opt  Options
+}
+
 // Fake is an in-memory clipboard for tests, and for running beam on a non-Windows machine.
-// The zero value is ready to use.
+// It records what was set; it doesn't simulate auto-clearing. The zero value is ready to use.
 type Fake struct {
 	mu    sync.Mutex
-	texts []string
+	items []Item
 	err   error
 }
 
-func (f *Fake) SetText(ctx context.Context, text string) error {
+func (f *Fake) SetText(ctx context.Context, text string, opt Options) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %v", ErrBusy, err)
 	}
@@ -23,7 +29,7 @@ func (f *Fake) SetText(ctx context.Context, text string) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.texts = append(f.texts, text)
+	f.items = append(f.items, Item{Text: text, Opt: opt})
 	return nil
 }
 
@@ -34,11 +40,20 @@ func (f *Fake) SetErr(err error) {
 	f.err = err
 }
 
-// Texts returns a copy of everything set so far, oldest first.
-func (f *Fake) Texts() []string {
+// Items returns a copy of everything set so far, oldest first.
+func (f *Fake) Items() []Item {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.texts...) // copy, so callers can't race with later SetText
+	return append([]Item(nil), f.items...) // copy, so callers can't race with later SetText
+}
+
+// Texts returns just the texts, oldest first.
+func (f *Fake) Texts() []string {
+	var out []string
+	for _, it := range f.Items() {
+		out = append(out, it.Text)
+	}
+	return out
 }
 
 func (f *Fake) Close() error { return nil }

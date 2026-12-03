@@ -71,11 +71,18 @@ beam/
 - **Why not use `atotto/clipboard`:** it can't set the extra formats needed for sensitive mode. You need raw `RegisterClipboardFormat`.
 
 ### 4.2 Sensitive mode (`X-Beam-Sensitive: 1`)
-- In the same Open/Close session as the text, also set these registered formats:
+- In the same Open/Close session as the text, also set these registered formats, so no program ever sees the text without them. If any of them can't be set, the clipboard is emptied and the request fails; a secret is never left unprotected.
   - `ExcludeClipboardContentFromMonitorProcessing` (presence is enough)
   - `CanIncludeInClipboardHistory` = DWORD 0
   - `CanUploadToCloudClipboard` = DWORD 0
-- After setting, record `GetClipboardSequenceNumber()`. When the TTL expires (default 30 s), call `EmptyClipboard` **only if the sequence number hasn't changed**. Otherwise you'd wipe something the user copied after the beam, which is a nasty, silent UX bug.
+  - `Clipboard Viewer Ignore` (older convention many third-party clipboard managers check)
+- **Auto-clear after 30 s, only if the clipboard still holds the secret** (implemented in M3). After writing, beam records `GetClipboardSequenceNumber()`, read *after* `CloseClipboard`. When the timer fires, beam opens the clipboard and, while holding it, checks two things before `EmptyClipboard`:
+  - the sequence number is unchanged (nobody, including beam itself, has copied anything since), and
+  - `GetClipboardOwner()` is still beam's own window (no other program has written). This also covers the tiny gap between closing the clipboard and reading the sequence number. It only works because beam has its own window (D1c).
+  Wiping something the user copied *after* the secret would be a nasty, silent bug; both checks exist to prevent it.
+- The timer runs on the clipboard worker's own goroutine, so a clear can never interleave with a write. Any later successful write cancels a pending clear.
+- **Shutdown:** if beam stops while a secret is pending, it clears it immediately (same two checks) rather than leaving it on the clipboard forever. Ordinary text survives shutdown.
+- If the clipboard is busy at clear time, beam retries every second, up to 5 times.
 - The toast must not show sensitive content. Logs never contain content of any kind.
 - **Honesty clause:** in v0 the data travels over plain HTTP. Sensitive mode in v0 protects the *laptop side* (history, cloud sync, lingering clipboard), **not the network**. Don't beam real passwords until v1 TLS. See §6.
 

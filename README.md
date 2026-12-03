@@ -2,7 +2,7 @@
 
 Phone → Windows laptop, zero-click. Share text from Android; it is already on the laptop clipboard when you press Ctrl+V. Files land in a folder.
 
-Status: **M2**: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker, raw Win32, retry while another app holds the clipboard, 503 after 2 s). Sensitive mode (`X-Beam-Sensitive`) answers 501 until M3; `/v0/file` answers 501 until M4. Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+Status: **M3**: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker with its own hidden window, raw Win32, retry while another app holds the clipboard, 503 after 2 s). With `X-Beam-Sensitive: 1` the text stays out of Win+V history and cloud clipboard and is cleared after 30 s if it's still there. `/v0/file` answers 501 until M4. Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
 
 ## Run it (Windows, from the repo root)
 
