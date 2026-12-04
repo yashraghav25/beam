@@ -148,27 +148,41 @@ func firewallCmd(args []string, stderr io.Writer) error {
 	if runtime.GOOS != "windows" {
 		return install.ErrUnsupported
 	}
-	sub := firstArg(args)
+	sub, port, elevated, err := parseFirewallArgs(args, stderr)
+	if err != nil {
+		return err
+	}
+	if elevated {
+		install.MarkElevatedChild() // this process must never elevate again
+	}
+	switch sub {
+	case "add":
+		return install.FirewallAdd(port)
+	case "remove":
+		return install.FirewallRemove(port)
+	default:
+		return fmt.Errorf("unknown firewall command %q (want: add, remove)", sub)
+	}
+}
+
+// parseFirewallArgs parses "add|remove -port N [-elevated]". Pure, so the contract with
+// install.ElevatedParams (what the elevated child is actually given) is tested on every OS.
+func parseFirewallArgs(args []string, stderr io.Writer) (sub string, port int, elevated bool, err error) {
+	sub = firstArg(args)
 	fs := flag.NewFlagSet("beam firewall", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	port := fs.Int("port", 0, "TCP port (required)")
+	p := fs.Int("port", 0, "TCP port (required)")
+	e := fs.Bool("elevated", false, "internal: set when beam re-launches itself as administrator")
 	if len(args) > 0 {
 		args = args[1:]
 	}
 	if err := fs.Parse(args); err != nil {
-		return err
+		return "", 0, false, err
 	}
-	if *port < 1 || *port > 65535 {
-		return errors.New("usage: beam firewall add|remove -port N (run as administrator)")
+	if *p < 1 || *p > 65535 {
+		return "", 0, false, errors.New("usage: beam firewall add|remove -port N (run as administrator)")
 	}
-	switch sub {
-	case "add":
-		return install.FirewallAdd(*port)
-	case "remove":
-		return install.FirewallRemove(*port)
-	default:
-		return fmt.Errorf("unknown firewall command %q (want: add, remove)", sub)
-	}
+	return sub, *p, *e, nil
 }
 
 // peekPort reads just the port from the config WITHOUT creating or validating it: uninstall must

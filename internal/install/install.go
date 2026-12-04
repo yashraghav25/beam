@@ -18,7 +18,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf16"
 )
 
@@ -130,12 +132,56 @@ $s.IconLocation = $env:BEAM_ICON + ',0'
 $s.Description = 'beam: receive text and files from your phone'
 $s.Save()`
 
-// selfDeleteCmdLine deletes a running program's own file. Windows can't delete an .exe while it
-// runs, so uninstall starts a hidden cmd.exe that waits ~2 s (ping is the classic portable
-// sleep), by which time beam has exited, then deletes the file and the (now empty) folder.
-// rmdir without /s only removes an EMPTY folder: anything you put there yourself survives.
-func selfDeleteCmdLine(file, dir string) string {
-	return `cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /f /q ` + quote(file) + ` & rmdir ` + quote(dir)
+// selfDeleteScript deletes a running program's own file once it has exited. Windows can't delete
+// an .exe while it runs, so uninstall starts this script hidden and in the background.
+//
+// v1.5.0 used "wait ~2 s, then delete" and was wrong: from Settings > Apps, beam stays alive at
+// "Press Enter to close this window" for as long as you read it, so the delete ran too early,
+// failed, and left beam.exe behind. The rule it broke: wait for the EVENT (that exact process
+// exiting), never for a guessed amount of time.
+//
+//  1. Get-Process by PID, but only trust it if its Path is the file we're deleting: if beam has
+//     already exited and Windows recycled the PID for some other program, we don't wait on that.
+//  2. WaitForExit blocks on the process handle (up to 24 h; the window can be left open).
+//  3. Retry the delete briefly: an antivirus scan can keep the file locked just after exit.
+//  4. Remove the folder only if it's now empty (Directory.Delete with recursive = false), so
+//     anything you put in it yourself survives.
+//
+// Paths and PID arrive as environment variables, never pasted into the script (see shortcutScript).
+const selfDeleteScript = `$ErrorActionPreference = 'SilentlyContinue'
+$f = $env:BEAM_DEL_FILE
+$d = $env:BEAM_DEL_DIR
+$p = Get-Process -Id ([int]$env:BEAM_DEL_PID)
+if ($p -and $p.Path -eq $f) { [void]$p.WaitForExit(86400000) }
+for ($i = 0; $i -lt 60; $i++) {
+  Remove-Item -LiteralPath $f -Force
+  if (-not (Test-Path -LiteralPath $f)) { break }
+  Start-Sleep -Milliseconds 500
+}
+if (-not (Test-Path -LiteralPath $f)) { [IO.Directory]::Delete($d, $false) }`
+
+// selfDeleteEnv is the data for selfDeleteScript.
+func selfDeleteEnv(pid int, file, dir string) []string {
+	return []string{"BEAM_DEL_PID=" + strconv.Itoa(pid), "BEAM_DEL_FILE=" + file, "BEAM_DEL_DIR=" + dir}
+}
+
+// ErrNestedElevation is returned when a process that beam itself started as administrator tries
+// to start ANOTHER elevated process. An elevated process gets no UAC prompt for that, so without
+// this check one bug could chain admin processes forever (it happened once, in a test binary).
+var ErrNestedElevation = errors.New("refusing to elevate again from an already-elevated beam (nested elevation)")
+
+var elevatedChild atomic.Bool
+
+// MarkElevatedChild records that this process was started by runElevated (it carries the hidden
+// -elevated flag). Environment variables can't carry this marker: a process elevated through UAC
+// is created by a Windows service with a fresh environment, so it has to be on the command line.
+func MarkElevatedChild() { elevatedChild.Store(true) }
+
+// ElevatedParams is the exact parameter string runElevated hands to the elevated beam: the fixed
+// command plus the -elevated marker. Exported so cmd/beam can test that its parser accepts it
+// (if the two halves ever disagree, the elevated child fails and the firewall rule is never made).
+func ElevatedParams(args ...string) string {
+	return strings.Join(append(append([]string{}, args...), "-elevated"), " ")
 }
 
 // isUnder reports whether path is inside dir (case-insensitively, as Windows paths are).

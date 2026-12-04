@@ -177,7 +177,7 @@ func Uninstall(o UninstallOptions) error {
 	}
 
 	// Program files. The running executable can't delete itself, so it's handed to a delayed,
-	// hidden cmd.exe (see selfDeleteCmdLine). Anything else you put in the folder is left alone.
+	// hidden helper (see selfDeleteScript). Anything else you put in the folder is left alone.
 	self, _ := os.Executable()
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
@@ -191,10 +191,10 @@ func Uninstall(o UninstallOptions) error {
 		note(os.Remove(p), f)
 	}
 	if selfInside {
-		if err := startDetached(selfDeleteCmdLine(self, l.InstallDir)); err != nil {
+		if err := scheduleSelfDelete(os.Getpid(), self, l.InstallDir); err != nil {
 			note(err, "scheduling removal of "+filepath.Base(self))
 		}
-		fmt.Fprintf(o.Out, "  program files removed (%s is deleted a moment after this window closes)\n", filepath.Base(self))
+		fmt.Fprintf(o.Out, "  program files removed (%s is deleted as soon as this window closes)\n", filepath.Base(self))
 	} else {
 		fmt.Fprintln(o.Out, "  program files removed")
 		if err := os.Remove(l.InstallDir); errors.Is(err, syscall.Errno(145)) { // ERROR_DIR_NOT_EMPTY
@@ -337,6 +337,9 @@ var _ [unsafe.Sizeof(shellExecuteInfo{}) - 112]byte
 // password), with a different %APPDATA%. That's why "beam firewall" takes -port explicitly and
 // never reads or creates a config file.
 func runElevated(exe string, args ...string) error {
+	if elevatedChild.Load() {
+		return ErrNestedElevation
+	}
 	if testing.Testing() {
 		// Never from a test: the prompt blocks "go test" until it times out, and saying Yes would
 		// run the TEST binary as admin, which would run every test (this one included) elevated.
@@ -346,7 +349,7 @@ func runElevated(exe string, args ...string) error {
 		FMask:        0x00000040 | 0x00000100, // SEE_MASK_NOCLOSEPROCESS (give us a handle) | SEE_MASK_NOASYNC
 		LpVerb:       ptr("runas"),
 		LpFile:       ptr(exe),
-		LpParameters: ptr(strings.Join(args, " ")), // fixed tokens without spaces: no quoting needed
+		LpParameters: ptr(ElevatedParams(args...)), // fixed tokens, no spaces: no quoting needed
 		NShow:        0,                            // SW_HIDE: no console window flashes up
 	}
 	info.CbSize = uint32(unsafe.Sizeof(info))
@@ -357,7 +360,16 @@ func runElevated(exe string, args ...string) error {
 		return fmt.Errorf("ShellExecuteEx: %w", e)
 	}
 	defer procCloseHandle.Call(info.HProcess)
-	procWaitForSingleObject.Call(info.HProcess, 0xFFFFFFFF) // INFINITE
+	// The UAC prompt was inside ShellExecuteEx (SEE_MASK_NOASYNC), so from here we only wait for
+	// netsh, which takes well under a second. Bounded anyway: an INFINITE wait is how one stuck
+	// process freezes everything above it.
+	switch ev, _, e := procWaitForSingleObject.Call(info.HProcess, uintptr(elevatedWait/time.Millisecond)); ev {
+	case 0: // WAIT_OBJECT_0: it exited
+	case 0x102: // WAIT_TIMEOUT
+		return fmt.Errorf("elevated %q did not finish within %v (it may still be running)", strings.Join(args, " "), elevatedWait)
+	default: // WAIT_FAILED
+		return fmt.Errorf("waiting for elevated %q: %v", strings.Join(args, " "), e)
+	}
 	var code uint32
 	procGetExitCodeProcess.Call(info.HProcess, uintptr(unsafe.Pointer(&code)))
 	if code != 0 {
@@ -380,18 +392,36 @@ func createShortcut(lnk, target, args, workdir, iconPath string) error {
 	return nil
 }
 
-// startDetached starts a command line in the background without a window and doesn't wait.
-func startDetached(cmdLine string) error {
-	cmd := exec.Command("cmd.exe")
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine:       cmdLine,
-		HideWindow:    true,
-		CreationFlags: 0x08000000 | 0x00000008, // CREATE_NO_WINDOW | DETACHED_PROCESS
+// elevatedWait bounds how long runElevated waits for the elevated child AFTER the UAC prompt.
+const elevatedWait = 2 * time.Minute
+
+// scheduleSelfDelete starts selfDeleteScript hidden in the background, to delete file (owned by
+// process pid) and then dir if it's empty. It returns immediately; the script outlives us.
+//
+// Process flags: CREATE_NO_WINDOW gives the helper its own invisible console, so closing the
+// uninstall window can't take it down. CREATE_BREAKAWAY_FROM_JOB lets it outlive us even if
+// whatever started beam put it in a Job that kills its members on exit; if that Job forbids
+// breaking away, CreateProcess fails with "access denied" and we retry without the flag.
+func scheduleSelfDelete(pid int, file, dir string) error {
+	if testing.Testing() && !(isUnder(file, os.TempDir()) && isUnder(dir, os.TempDir())) {
+		return ErrRealSystemInTest
 	}
-	if err := cmd.Start(); err != nil {
-		return err
+	const createNoWindow, breakaway = 0x08000000, 0x01000000
+	start := func(flags uint32) error {
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+			"-EncodedCommand", encodedCommand(selfDeleteScript))
+		cmd.Env = append(os.Environ(), selfDeleteEnv(pid, file, dir)...)
+		cmd.Dir = os.TempDir() // never the folder being deleted: a process's current folder is locked
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: flags}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		return cmd.Process.Release() // we never Wait: it has to outlive us
 	}
-	return cmd.Process.Release() // we won't Wait for it
+	if err := start(createNoWindow | breakaway); err == nil {
+		return nil
+	}
+	return start(createNoWindow)
 }
 
 // copyFile copies src to dst atomically (temp file + rename), so an interrupted upgrade never

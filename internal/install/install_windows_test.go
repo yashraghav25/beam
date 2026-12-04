@@ -4,11 +4,14 @@ package install
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yashraghav25/beam/internal/winreg"
 )
@@ -128,5 +131,100 @@ func TestInstallUninstall_Sandboxed(t *testing.T) {
 	}
 	if _, err := os.Stat(tmp); err != nil {
 		t.Error("-purge removed a folder NOT named beam!")
+	}
+}
+
+// TestSelfDelete_WaitsForTheProcess reproduces the v1.5.0 bug: the uninstaller window stays open
+// (beam still running) longer than the old fixed 2-second delay. A copy of this test binary plays
+// beam.exe: it runs from a temp "install folder" for 4 s while the self-delete helper is already
+// waiting. The file and folder must be gone shortly after it exits, not before and not never.
+// A second folder holds a file beam didn't create: the exe goes, the folder (and the file) stay.
+//
+//	$env:BEAM_INSTALL_TEST=1; go test ./internal/install/ -v -count=1 -run SelfDelete
+func TestSelfDelete_WaitsForTheProcess(t *testing.T) {
+	if os.Getenv("BEAM_INSTALL_TEST") != "1" {
+		t.Skip("starts PowerShell and child processes; set BEAM_INSTALL_TEST=1 to run")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, foreign := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "Programs", "beam")
+		exe := filepath.Join(dir, ConsoleExe)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyFile(self, exe); err != nil {
+			t.Fatal(err)
+		}
+		mine := filepath.Join(dir, "notes.txt")
+		if foreign {
+			os.WriteFile(mine, []byte("mine"), 0o644)
+		}
+
+		child := exec.Command(exe, "-test.run=^TestHelperSleep$")
+		child.Env = append(os.Environ(), "BEAM_HELPER_SLEEP=4s")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := scheduleSelfDelete(child.Process.Pid, exe, dir); err != nil {
+			t.Fatal(err)
+		}
+
+		time.Sleep(2500 * time.Millisecond) // past the old 2 s delay; "beam" is still running
+		if _, err := os.Stat(exe); err != nil {
+			t.Fatalf("exe gone while its process was still running?! %v", err)
+		}
+		if err := child.Wait(); err != nil {
+			t.Fatalf("helper process: %v", err)
+		}
+		exited := time.Now()
+
+		deadline := exited.Add(20 * time.Second) // PowerShell start-up + antivirus retries
+		for {
+			_, errExe := os.Stat(exe)
+			_, errDir := os.Stat(dir)
+			exeGone, dirGone := os.IsNotExist(errExe), os.IsNotExist(errDir)
+			if exeGone && dirGone == !foreign {
+				t.Logf("foreign=%v: removed %v after the process exited", foreign, time.Since(exited).Round(100*time.Millisecond))
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("foreign=%v: after 20 s exeGone=%v dirGone=%v (want exe gone, folder gone=%v)", foreign, exeGone, dirGone, !foreign)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		if foreign {
+			if _, err := os.Stat(mine); err != nil {
+				t.Error("self-delete removed a file beam didn't create")
+			}
+		}
+	}
+}
+
+// TestHelperSleep is not a real test: it's the stand-in "beam.exe" for the test above.
+func TestHelperSleep(t *testing.T) {
+	d, err := time.ParseDuration(os.Getenv("BEAM_HELPER_SLEEP"))
+	if err != nil {
+		t.Skip("helper process for TestSelfDelete_WaitsForTheProcess")
+	}
+	time.Sleep(d)
+}
+
+// The self-delete helper is a real side effect, so tests may only aim it at the temp folder.
+func TestSelfDelete_RefusesRealPathsInTests(t *testing.T) {
+	err := scheduleSelfDelete(1, `C:\Program Files\beam\beam.exe`, `C:\Program Files\beam`)
+	if !errors.Is(err, ErrRealSystemInTest) {
+		t.Fatalf("err = %v; want ErrRealSystemInTest", err)
+	}
+}
+
+// An elevated beam (it carries -elevated) must never start another elevated process.
+func TestRunElevated_RefusesNested(t *testing.T) {
+	MarkElevatedChild()
+	t.Cleanup(func() { elevatedChild.Store(false) })
+	if err := runElevated(`C:\nope.exe`, "firewall", "add", "-port", "1"); !errors.Is(err, ErrNestedElevation) {
+		t.Fatalf("err = %v; want ErrNestedElevation", err)
 	}
 }

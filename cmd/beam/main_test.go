@@ -292,6 +292,21 @@ func TestFirewall_RequiresPort(t *testing.T) {
 	}
 }
 
+// The elevated child receives exactly install.ElevatedParams(...). If the parser rejected it, the
+// UAC prompt would succeed and the firewall rule would silently never be created.
+func TestFirewallArgs_AcceptWhatRunElevatedSends(t *testing.T) {
+	for _, sub := range []string{"add", "remove"} {
+		params := install.ElevatedParams("firewall", sub, "-port", "53318")
+		got, port, elevated, err := parseFirewallArgs(strings.Fields(params)[1:], io.Discard)
+		if err != nil || got != sub || port != 53318 || !elevated {
+			t.Errorf("%q parsed as (%q, %d, %v, %v)", params, got, port, elevated, err)
+		}
+	}
+	if _, _, elevated, _ := parseFirewallArgs([]string{"add", "-port", "1"}, io.Discard); elevated {
+		t.Error("a normal (user-typed) firewall command must not count as the elevated child")
+	}
+}
+
 func TestPeekPort_ToleratesMissingAndBrokenConfig(t *testing.T) {
 	dir := t.TempDir()
 	if p := peekPort(filepath.Join(dir, "missing.json")); p != config.DefaultPort {

@@ -43,9 +43,30 @@ func TestCommandLines(t *testing.T) {
 	if got := autostartCommand(exe, false, log); got != `"`+exe+`"` {
 		t.Errorf("autostartCommand(console) = %s", got)
 	}
-	cmd := selfDeleteCmdLine(exe, filepath.Dir(exe))
-	if !strings.Contains(cmd, `del /f /q "`+exe+`"`) || strings.Contains(cmd, "/s") {
-		t.Errorf("selfDeleteCmdLine = %s (must quote paths, and never rmdir /s)", cmd)
+}
+
+func TestSelfDeleteScript(t *testing.T) {
+	s := selfDeleteScript
+	for _, must := range []string{
+		"$env:BEAM_DEL_PID", "$env:BEAM_DEL_FILE", "$env:BEAM_DEL_DIR", // data arrives as env vars
+		"WaitForExit",              // waits for the process itself, not a guessed delay (the v1.5.0 bug)
+		"$p.Path -eq $f",           // ...and only for OUR process, not a program that reused the PID
+		"Delete($d, $false)",       // folder removed only when empty
+		"Remove-Item -LiteralPath", // -LiteralPath: [ ] in a path are not wildcards
+	} {
+		if !strings.Contains(s, must) {
+			t.Errorf("selfDeleteScript lacks %q", must)
+		}
+	}
+	for _, never := range []string{"-Recurse", "ping", `C:\`, "Start-Sleep -Seconds"} {
+		if strings.Contains(s, never) {
+			t.Errorf("selfDeleteScript must not contain %q", never)
+		}
+	}
+	env := selfDeleteEnv(42, `C:\x\beam.exe`, `C:\x`)
+	want := []string{"BEAM_DEL_PID=42", `BEAM_DEL_FILE=C:\x\beam.exe`, `BEAM_DEL_DIR=C:\x`}
+	if strings.Join(env, "|") != strings.Join(want, "|") {
+		t.Errorf("selfDeleteEnv = %q, want %q", env, want)
 	}
 }
 

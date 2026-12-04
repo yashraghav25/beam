@@ -111,7 +111,7 @@ Running it again **upgrades in place** and keeps your token, certificate and set
 
 **Start with Windows** is **off** unless you turn it on: tray icon → right-click → **Start with Windows** (a tick shows it's on), or `beam autostart on|off|status`. It's also visible, and can be disabled, in Task Manager → Startup apps; beam's checkbox reflects that too.
 
-**Uninstall**: Settings → Apps → beam → Uninstall, or `beam uninstall`. It removes the program, the Start menu entry, the Apps entry, the autostart entry and the firewall rule (one UAC prompt). It **keeps** your settings, token and certificate (`-purge` deletes them; reinstalling then means re-pinning every phone shortcut) and **never** touches received files in `Downloads\beam` or anything else you put in the install folder.
+**Uninstall**: Settings → Apps → beam → Uninstall, or `beam uninstall`. It removes the program, the Start menu entry, the Apps entry, the autostart entry and the firewall rule (one UAC prompt). It **keeps** your settings, token and certificate (`-purge` deletes them; reinstalling then means re-pinning every phone shortcut) and **never** touches received files in `Downloads\beam` or anything else you put in the install folder. The program file itself is deleted the moment the uninstall window closes (v1.5.0 could leave `beam.exe` behind in `%LOCALAPPDATA%\Programs\beam`; delete it by hand if you see it).
 
 Check it on your machine without touching the real Start menu or Apps list (a sandboxed install + uninstall):
 ```
