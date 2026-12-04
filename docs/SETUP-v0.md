@@ -33,8 +33,8 @@ Do §1 **before writing any code**. If the phone can't reach the laptop, nothing
 **Shortcut "Beam file":** `POST https://<laptop-ip>:53318/v0/file`, header `Authorization: Bearer <token>`, and a **form (multipart)** request body with one parameter of type **file** named `file`, taking its value from the shared file. A multipart form carries the file's own name, so photos arrive as `IMG_….jpg`. Enable receiving shared files for the shortcut (file sharing, not text). beam's log line `file saved … mbps=…` shows the speed; compare it with the M0 baseline (126 Mbps). If the app ever sends without `Content-Length` (chunked), beam answers 411; tell me and we revisit, rather than working around it silently.
 
 ## 3. Known v0 pain points (each one motivates v1)
-- **The laptop's IP changes** (DHCP, hotspot), so you have to edit the shortcuts. → v1 adds QR re-pairing and mDNS.
-- **No confidentiality on the wire.** → v1 adds TLS.
+- **The laptop's IP changes** (DHCP, hotspot), so you have to edit the shortcuts. → **v1.3: a DHCP reservation in the router (§5)**; discovery by name was tested and doesn't work on this setup (DESIGN D9).
+- **No confidentiality on the wire.** → fixed in v1.1 (pinned HTTPS, §4).
 - **Three separate shortcuts.** → v2's native share target picks text or file automatically.
 
 ## 4. v1.1: switch the shortcuts to pinned HTTPS (one time, ~5 minutes)
@@ -52,3 +52,15 @@ beam now speaks only HTTPS, with a self-signed certificate that your phone **pin
 Notes:
 - The certificate lives in `%AppData%\beam\tls\`. It's valid for 20 years and is never regenerated silently. If its files are damaged, beam refuses to start instead of making a new one, because a new certificate means re-pinning every shortcut.
 - To roll back temporarily, run `.\beam.exe -insecure-http` (plain HTTP, loud warning) and switch the URLs back to `http://`. One port speaks one protocol at a time.
+
+## 5. v1.3: give the laptop a fixed IP (DHCP reservation, ~5 minutes)
+
+Your router hands out IP addresses (DHCP) and may give the laptop a different one after a reboot, which breaks every shortcut. A **reservation** tells the router to always give the laptop the same address. No beam code involved; see DESIGN D9 for why discovery by name was ruled out.
+
+1. **Turn off random MAC addresses for your home Wi-Fi.** The router recognises the laptop by its MAC address; if Windows randomises it, the reservation never matches. Settings → Network & internet → Wi-Fi → (your network) properties → **Random hardware addresses: Off**. Reconnect afterwards.
+2. **Note the laptop's MAC and current IP.** `ipconfig /all`: under the **Wi-Fi** adapter (not `vEthernet`), copy **Physical Address** and **IPv4 Address**; also note **Default Gateway**, which is the router's address.
+3. **Open the router's admin page** at `http://<Default Gateway>` (for example `http://192.168.29.1`) and sign in (the credentials are often on a sticker on the router).
+4. **Add a reservation.** Look under LAN / DHCP settings for **Address Reservation**, **Static DHCP**, **DHCP Binding** or similar (the name varies by router). Bind the laptop's MAC to its **current** IPv4 address. Reserving the address it already has means your shortcuts keep working with no edits.
+5. **Check it held.** Reconnect Wi-Fi (or run `ipconfig /release` then `ipconfig /renew`) and confirm the IPv4 address is unchanged. Re-check after the next router reboot.
+
+Limits: this only fixes your home network. On another network (hostel, hotspot) the IP differs and the shortcuts need editing; that's what a native app with real discovery would solve (v2).

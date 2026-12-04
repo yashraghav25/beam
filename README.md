@@ -31,13 +31,13 @@ $env:BEAM_CLIPBOARD_TEST=1; go test ./internal/clipboard/ -v; Remove-Item Env:BE
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture, package layout, decisions, milestones, test plan |
 | [docs/PROTOCOL-v0.md](docs/PROTOCOL-v0.md) | The exact HTTP API the phone talks to |
 | [docs/SETUP-v0.md](docs/SETUP-v0.md) | Network de-risking, firewall, phone-side config (HTTP Shortcuts) |
-| [experiments/qrxfer/EXPERIMENT.md](experiments/qrxfer/EXPERIMENT.md) | RaptorQ-over-animated-QR benchmark (separate Go module) |
+| [experiments/qrxfer/EXPERIMENT.md](experiments/qrxfer/EXPERIMENT.md) | RaptorQ-over-animated-QR benchmark: **shelved** (no webcam; see the note at the top) |
 
 ## Roadmap
 
 | Version | Scope |
 |---|---|
 | **v0** | Go receiver on Windows. Plain HTTP + bearer token. Text → clipboard (with sensitive mode), single-shot file upload. Phone = HTTP Shortcuts app. |
-| v1 | **v1.1 done:** HTTPS + pinned self-signed certificate. Next: v1.2 QR pairing (fingerprint + token), v1.3 discovery, v1.4 tray icon + toasts |
+| v1 | **v1.1 done:** HTTPS + pinned self-signed certificate. **v1.3 done:** fixed IP via DHCP reservation, no discovery code (DESIGN D9). Next: v1.4 tray icon + toasts; v1.2 QR pairing later |
 | v2 | Native Android share target + Quick Settings tile, resumable chunked files, LocalSend-protocol adapter |
-| v3 | Hotspot detection, E2E-encrypted relay fallback (PAKE), optional optical (qrxfer) mode if the experiment justifies it |
+| v3 | Hotspot detection, E2E-encrypted relay fallback (PAKE) |

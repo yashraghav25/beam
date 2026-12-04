@@ -1,5 +1,12 @@
 # qrxfer: RaptorQ over animated QR, phone screen → laptop webcam
 
+> **Status: SHELVED (2026-12-04).** Kept as a record of the plan and why it stopped.
+> - **Hardware:** the target laptop has no webcam, so the physical link (L2) can't be built at all.
+> - **Direction:** phone → laptop is the weak direction for optical transfer (small screen, poor or no camera). The natural direction, laptop screen → phone camera, isn't what beam needs.
+> - **Need:** beam already moves ~126 Mbps over Wi-Fi (M0). A 5–50 KB/s optical link only matters with no network at all, which isn't beam's use case.
+>
+> What stays worth studying without a camera: fountain codes (RaptorQ / RFC 6330), i.e. layer L0 below. v1.2's QR *pairing* uses the good direction (laptop screen → phone camera) for a one-time scan, not a data link.
+
 A separate Go module (`experiments/qrxfer/go.mod`). It's a measurement project, not a product. The deliverable is **numbers plus an honest write-up**.
 
 ## 1. Question
