@@ -118,6 +118,44 @@ func TestToken_RotateWarnsWhenBeamIsRunning(t *testing.T) {
 	}
 }
 
+// Same, for the v1.1 default: beam speaking HTTPS with its self-signed certificate.
+func TestToken_RotateWarnsWhenBeamIsRunningOverTLS(t *testing.T) {
+	fakeBeam := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"api":"v0"}`))
+	}))
+	defer fakeBeam.Close()
+
+	path := configOnPort(t, portOf(t, fakeBeam.Listener.Addr()))
+	_, notes, err := runBeam(t, "-config", path, "token", "rotate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notes, "OLD token is still accepted") {
+		t.Fatalf("no restart warning for a beam speaking HTTPS: %q", notes)
+	}
+}
+
+func TestFingerprint_StableAndMatchesCertFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	first, notes, err := runBeam(t, "-config", path, "fingerprint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notes, "Created a new TLS certificate") {
+		t.Fatalf("first run should say it created a certificate: %q", notes)
+	}
+	second, notes, _ := runBeam(t, "-config", path, "fingerprint")
+	if first != second || notes != "" {
+		t.Fatalf("fingerprint must be stable and quiet on later runs: %q vs %q (notes %q)", first, second, notes)
+	}
+	if strings.Count(first, "\n") != 1 || strings.Count(first, ":") != 31 {
+		t.Fatalf("stdout must be exactly the fingerprint: %q", first)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "tls", "cert.pem")); err != nil {
+		t.Fatal("certificate should live next to the config, in tls/")
+	}
+}
+
 func TestToken_RotateNotesOtherProgramOnPort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0") // something that accepts TCP but isn't beam
 	if err != nil {

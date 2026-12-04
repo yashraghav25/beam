@@ -15,6 +15,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/yashraghav25/beam/internal/fsutil"
 )
 
 const (
@@ -143,10 +145,9 @@ func newDefault() (Config, error) {
 	return Config{Name: name, Port: DefaultPort, Token: tok}, nil
 }
 
-// Save writes cfg atomically: write a temp file in the same directory, fsync it, then rename it
-// over the target. Readers see either the old file or the new one, never half of either.
-// The temp file must be in the SAME directory: rename is only atomic within one volume.
-func Save(path string, cfg Config) (err error) {
+// Save validates cfg and writes it atomically (temp file + fsync + rename, see fsutil). Readers
+// see either the old file or the new one, never half of either.
+func Save(path string, cfg Config) error {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("refusing to save invalid config: %w", err)
 	}
@@ -155,40 +156,5 @@ func Save(path string, cfg Config) (err error) {
 		return err
 	}
 	data = append(data, '\n')
-
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("creating %s: %w", dir, err)
-	}
-	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	// If anything below fails, don't leave the temp file behind. The named return value err
-	// lets this deferred func see whether the function is failing.
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-
-	// 0600 = owner read/write only. On Windows this is mostly a no-op; there the protection is
-	// that %AppData% is already private to the user.
-	if err := tmp.Chmod(0o600); err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return fmt.Errorf("writing config: %w", err)
-	}
-	if err := tmp.Sync(); err != nil { // flush to disk BEFORE the rename makes it visible
-		return fmt.Errorf("syncing config: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("closing config: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("installing config: %w", err)
-	}
-	return nil
+	return fsutil.WriteFileAtomic(path, data, 0o600)
 }

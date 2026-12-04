@@ -1,6 +1,6 @@
 # beam protocol v0
 
-Transport: HTTP/1.1, plain text (TLS arrives in v1). Default port **53318**.
+Transport (v1.1): **HTTPS**, TLS 1.2+ (TLS 1.3 in practice), HTTP/1.1 only, default port **53318**. The certificate is self-signed; clients must **pin** it by the SHA-256 fingerprint of the whole certificate (`beam fingerprint`, colon-separated hex). Plain HTTP is available only with `beam -insecure-http`, for migrating shortcuts. A plain-HTTP request to the HTTPS port gets `400 Client sent an HTTP request to an HTTPS server.` The API itself is unchanged from v0.
 All endpoints except `/v0/ping` require `Authorization: Bearer <token>`.
 Token: 32 bytes from `crypto/rand`, base64url without padding (43 chars).
 

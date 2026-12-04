@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -84,27 +85,45 @@ const (
 // broke on Windows: Windows lets a bind to all addresses (":53318") succeed while another socket
 // holds one specific address ("127.0.0.1:53318"), and Linux doesn't. Bind semantics differ by OS;
 // "does something answer /v0/ping like beam?" means the same thing everywhere.
+//
+// v1.1: beam normally speaks HTTPS, so try that first, then plain HTTP (-insecure-http).
 func whoIsOnPort(port int) portState {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	client := &http.Client{
-		Timeout:   700 * time.Millisecond,
-		Transport: &http.Transport{Proxy: nil}, // never send a localhost probe through a proxy
-	}
-	resp, err := client.Get("http://" + addr + "/v0/ping")
-	if err != nil {
-		// No HTTP answer. Is anything listening at all (some non-HTTP program)?
-		if c, err := net.DialTimeout("tcp", addr, 300*time.Millisecond); err == nil {
-			c.Close()
+	for _, scheme := range []string{"https", "http"} {
+		if isBeam, answered := pingBeam(scheme + "://" + addr + "/v0/ping"); answered {
+			if isBeam {
+				return portBeam
+			}
 			return portOther
 		}
-		return portFree
+	}
+	// No HTTP(S) answer at all. Is anything listening (some non-HTTP program)?
+	if c, err := net.DialTimeout("tcp", addr, 300*time.Millisecond); err == nil {
+		c.Close()
+		return portOther
+	}
+	return portFree
+}
+
+// pingBeam GETs url. answered: a real HTTP response came back. isBeam: it was beam's /v0/ping.
+func pingBeam(url string) (isBeam, answered bool) {
+	client := &http.Client{
+		Timeout: 700 * time.Millisecond,
+		Transport: &http.Transport{
+			Proxy: nil, // never send a localhost probe through a proxy
+			// Detection only: we send nothing secret and only decide which message to print, so
+			// skipping certificate checks here is safe. (Real clients PIN; see tlscert.)
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
+	}
+	resp, err := client.Get(url)
+	if err != nil {
+		return false, false
 	}
 	defer resp.Body.Close()
 	var ping struct {
 		API string `json:"api"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&ping) == nil && ping.API == "v0" {
-		return portBeam
-	}
-	return portOther
+	ok := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&ping) == nil && ping.API == "v0"
+	return ok, true
 }

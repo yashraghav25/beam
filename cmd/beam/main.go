@@ -5,6 +5,7 @@
 //	beam [flags] [serve]        run the server (default)
 //	beam [flags] token [show]   print the bearer token to paste into the phone
 //	beam [flags] token rotate   replace the token with a new one
+//	beam [flags] fingerprint    print the TLS certificate fingerprint to pin in the phone
 //	beam stats [flags] LOGFILE  summarize a -log-file and check the milestone exit criteria
 //
 // Flags go BEFORE the command: beam -config my.json token
@@ -12,6 +13,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"time"
 
 	"github.com/yashraghav25/beam/internal/clipboard"
@@ -29,6 +32,7 @@ import (
 	"github.com/yashraghav25/beam/internal/server"
 	"github.com/yashraghav25/beam/internal/stats"
 	"github.com/yashraghav25/beam/internal/store"
+	"github.com/yashraghav25/beam/internal/tlscert"
 )
 
 // version is overridden at release build time:
@@ -52,6 +56,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	port := fs.Int("port", 0, "override the port from the config file")
 	jsonLogs := fs.Bool("log-json", false, "log to the console as JSON instead of text")
 	logFile := fs.String("log-file", "", "also append JSON logs to this file (for 'beam stats')")
+	insecureHTTP := fs.Bool("insecure-http", false, "serve plain HTTP instead of HTTPS (only while migrating phone shortcuts)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -86,15 +91,31 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		defer closeLog()
-		return serve(cfg, path, created, log, stdout)
+		return serve(cfg, path, created, *insecureHTTP, log, stdout)
 	case "token":
 		return tokenCmd(fs.Arg(1), path, stdout, stderr)
+	case "fingerprint":
+		id, created, err := tlscert.LoadOrCreate(tlsDir(path), cfg.Name)
+		if err != nil {
+			return err
+		}
+		if created {
+			fmt.Fprintln(stderr, "Created a new TLS certificate:", id.CertPath)
+		}
+		fmt.Fprintln(stdout, id.Fingerprint) // alone on stdout, so it can be piped or captured
+		return nil
 	default:
-		return fmt.Errorf("unknown command %q (want: serve, token, stats)", cmd)
+		return fmt.Errorf("unknown command %q (want: serve, token, fingerprint, stats)", cmd)
 	}
 }
 
-func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, stdout io.Writer) error {
+// tlsDir keeps the certificate next to the config file (%AppData%\beam\tls), so -config
+// gives tests (and a second profile) their own certificate too.
+func tlsDir(cfgPath string) string {
+	return filepath.Join(filepath.Dir(cfgPath), "tls")
+}
+
+func serve(cfg config.Config, cfgPath string, created, insecureHTTP bool, log *slog.Logger, stdout io.Writer) error {
 	// Bind the port FIRST. Besides failing early with "port in use", holding the port proves no
 	// other beam is running, which store.New relies on when it deletes leftover .part files.
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
@@ -132,8 +153,30 @@ func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, st
 		Files:     files,
 	})
 	httpSrv := server.NewHTTPServer(srv.Handler())
+	// Route net/http's own messages (e.g. "TLS handshake error", "client sent an HTTP request to
+	// an HTTPS server") into our logger, so they appear in -log-file and the console format.
+	httpSrv.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 
-	printBanner(stdout, cfg, cfgPath, created, files.Dir())
+	// HTTPS by default. The listener does the TLS handshake for every connection; handlers see
+	// plain HTTP requests (with r.TLS set). Wrapping the listener (instead of ServeTLS) also means
+	// HTTP/2 is never set up: see tlscert.ServerConfig for why beam stays on HTTP/1.1.
+	scheme, fingerprint := "https", ""
+	if insecureHTTP {
+		scheme = "http"
+		log.Warn("serving PLAIN HTTP (-insecure-http): tokens and text cross the network unencrypted. Use only while updating phone shortcuts.")
+	} else {
+		id, newCert, err := tlscert.LoadOrCreate(tlsDir(cfgPath), "beam "+cfg.Name)
+		if err != nil {
+			return err
+		}
+		if newCert {
+			log.Info("created a new TLS certificate", "path", id.CertPath)
+		}
+		fingerprint = id.Fingerprint
+		ln = tls.NewListener(ln, tlscert.ServerConfig(id))
+	}
+
+	printBanner(stdout, cfg, cfgPath, created, files.Dir(), scheme, fingerprint)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -162,10 +205,16 @@ func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, st
 	return nil
 }
 
-func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool, filesDir string) {
+func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool, filesDir, scheme, fingerprint string) {
 	fmt.Fprintf(w, "beam %s  (%s)\n", version, cfg.Name)
 	fmt.Fprintf(w, "config: %s\n", cfgPath)
 	fmt.Fprintf(w, "files:  %s\n", filesDir)
+	if fingerprint != "" {
+		// Public, not secret: it identifies the laptop. Safe to print, send, or photograph.
+		fmt.Fprintf(w, "TLS fingerprint (pin this in every phone shortcut):\n  %s\n", fingerprint)
+	} else {
+		fmt.Fprintln(w, "WARNING: plain HTTP (-insecure-http). Not encrypted.")
+	}
 	if created {
 		fmt.Fprintln(w, "first run: generated a new token. Show it with:  beam token")
 	}
@@ -179,7 +228,7 @@ func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool, f
 		if c.Virtual {
 			note = "   <- virtual adapter, probably not this one"
 		}
-		fmt.Fprintf(w, "  http://%s:%d   [%s]%s\n", c.IP, cfg.Port, c.Interface, note)
+		fmt.Fprintf(w, "  %s://%s:%d   [%s]%s\n", scheme, c.IP, cfg.Port, c.Interface, note)
 	}
 	fmt.Fprintln(w, "Ctrl+C to stop.")
 }

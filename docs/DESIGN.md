@@ -122,12 +122,14 @@ beam/
 - `GET /v0/ping` returns name, version and uptime, so you can health-check from the phone's browser.
 - Latency instrumentation: the phone sends `X-Beam-Sent-At` (epoch ms). The server logs `recv_at`, `clipboard_done_at` and the skew-uncorrected delta. Treat the delta as rough (NTP skew is tens of ms). The server-internal duration is exact.
 
-## 6. Threat model (v0)
+## 6. Threat model (v0, updated for v1.1)
 
 | Threat | v0 status |
 |---|---|
 | A stranger on the LAN posts to your clipboard | **Mitigated** by the bearer token and the failed-auth limiter |
-| A LAN sniffer reads your snippets or steals the token (open Wi-Fi, ARP spoofing) | **Not mitigated.** Fixed in v1 with TLS + fingerprint pinning |
+| A LAN sniffer reads your snippets or steals the token (open Wi-Fi, ARP spoofing) | **Mitigated in v1.1:** HTTPS with the certificate pinned per shortcut. A man-in-the-middle with any other certificate fails the handshake before a byte of the request is sent (tested) |
+| Someone tricks you into pinning THEIR fingerprint during setup | Not mitigated by code: the first fingerprint transfer is the trust anchor (like SSH's first host-key prompt). SETUP §4 says to compare it against the laptop screen |
+| Theft of `%AppData%\beam` (token + TLS key) | Same as any per-user secret on Windows: protected by your account. `beam token rotate` limits a leaked token; a leaked key means deleting `tls\` and re-pinning |
 | A path-traversal or ADS filename writes outside the downloads folder | Mitigated (§4.3) |
 | Disk-fill denial of service | Mitigated by the size cap and free-space check |
 | Sensitive text lingering in clipboard history or cloud clipboard | Mitigated (§4.2) |
@@ -139,7 +141,9 @@ beam/
 |---|---|---|---|
 | D1 | Go, stdlib `net/http`, `golang.org/x/sys/windows`. No web framework, no cgo | One static binary, trivial cross-compile, and you learn the primitives | Never for v0 |
 | D2 | Own minimal API for v0, **not** LocalSend | The phone client is HTTP Shortcuts, which can only make simple requests. LocalSend's prepare/upload handshake is overkill here | v2 adds a LocalSend adapter on the same sinks |
-| D3 | Plain HTTP + token in v0 | The UX loop and Windows internals are the risky parts, so prove them first. TLS is orthogonal | v1. Check whether HTTP Shortcuts can **pin** a self-signed cert or can only "trust all". If it's only "trust all", real pinning waits for the native app |
+| D3 | Plain HTTP + token in v0 | The UX loop and Windows internals are the risky parts, so prove them first. TLS is orthogonal | **Resolved in v1.1:** HTTP Shortcuts supports per-shortcut "Host Verification → Check Certificate Fingerprint only" with a SHA-256 certificate fingerprint, so real pinning needs no native app |
+| D7 | (v1.1) Self-signed ECDSA P-256 certificate, pinned by SHA-256 of the whole certificate, valid 20 years, stored in `%AppData%\beam\tls` | A CA can't certify a changing LAN IP; pinning trusts exactly one certificate instead of ~150 CAs. The pin covers the whole certificate (HTTP Shortcuts' format), so it must never change: created once, never regenerated silently. Key written first, certificate second ("commit point"): key-only = crashed creation, safe to redo; certificate without a valid key = damage, refuse to start | If a native client arrives (v2), consider pinning the public key (SPKI) instead, which survives certificate renewal |
+| D8 | (v1.1) HTTP/1.1 only over TLS (no HTTP/2) | One phone, one request at a time: HTTP/2's multiplexing buys nothing, and staying on HTTP/1.1 keeps upload behaviour (Content-Length, deadlines) identical to what M1–M5 tested | If many concurrent clients ever matter |
 | D4 | Raw Win32 clipboard, no wrapper library | Sensitive-mode formats need `RegisterClipboardFormat` | — |
 | D5 | Notifications are async and best-effort | Toast libraries that shell out to PowerShell add about 300 ms or more. That cost must never sit in the request path | v1 tray work |
 | D1a | (M2) Win32 via the standard library's `syscall` package, not `golang.org/x/sys/windows`. Zero third-party dependencies | `user32`/`kernel32` are KnownDLLs, so the DLL-hijacking protection that x/sys adds isn't needed for them, and the dependency bought nothing else here | If beam needs a DLL that isn't a KnownDLL |

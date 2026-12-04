@@ -23,16 +23,32 @@ Do §1 **before writing any code**. If the phone can't reach the laptop, nothing
 
 **Shortcut "Beam text":**
 - Global variable `shared`: type *Text*, multiline, **Allow Receiving Value from Share Dialogue** = on, **Data to Receive from Sharing** = *Text only*.
-- Request: `POST http://<laptop-ip>:53318/v0/text`
+- Request: `POST https://<laptop-ip>:53318/v0/text` (https since v1.1; see §4 for pinning)
 - Headers: `Authorization: Bearer <token>`, `Content-Type: text/plain; charset=utf-8`
 - Body: the `shared` variable.
 - Response handling: show a toast on success, show the error body on failure.
 
-**Shortcut "Beam secret":** duplicate "Beam text" (long-press it → Duplicate), rename the copy, and add one more request header: `X-Beam-Sensitive` with the value `1` (exactly `1`; anything else is rejected with 400). Use it for passwords and OTPs: the text stays out of Win+V history and cloud clipboard and is cleared after 30 s, unless you've copied something newer by then. Until v1 adds TLS the text still crosses your Wi-Fi unencrypted, so prefer your home network.
+**Shortcut "Beam secret":** duplicate "Beam text" (long-press it → Duplicate), rename the copy, and add one more request header: `X-Beam-Sensitive` with the value `1` (exactly `1`; anything else is rejected with 400). Use it for passwords and OTPs: the text stays out of Win+V history and cloud clipboard and is cleared after 30 s, unless you've copied something newer by then. Since v1.1 it travels over pinned HTTPS (§4).
 
-**Shortcut "Beam file":** `POST http://<laptop-ip>:53318/v0/file`, header `Authorization: Bearer <token>`, and a **form (multipart)** request body with one parameter of type **file** named `file`, taking its value from the shared file. A multipart form carries the file's own name, so photos arrive as `IMG_….jpg`. Enable receiving shared files for the shortcut (file sharing, not text). beam's log line `file saved … mbps=…` shows the speed; compare it with the M0 baseline (126 Mbps). If the app ever sends without `Content-Length` (chunked), beam answers 411; tell me and we revisit, rather than working around it silently.
+**Shortcut "Beam file":** `POST https://<laptop-ip>:53318/v0/file`, header `Authorization: Bearer <token>`, and a **form (multipart)** request body with one parameter of type **file** named `file`, taking its value from the shared file. A multipart form carries the file's own name, so photos arrive as `IMG_….jpg`. Enable receiving shared files for the shortcut (file sharing, not text). beam's log line `file saved … mbps=…` shows the speed; compare it with the M0 baseline (126 Mbps). If the app ever sends without `Content-Length` (chunked), beam answers 411; tell me and we revisit, rather than working around it silently.
 
 ## 3. Known v0 pain points (each one motivates v1)
 - **The laptop's IP changes** (DHCP, hotspot), so you have to edit the shortcuts. → v1 adds QR re-pairing and mDNS.
 - **No confidentiality on the wire.** → v1 adds TLS.
 - **Three separate shortcuts.** → v2's native share target picks text or file automatically.
+
+## 4. v1.1: switch the shortcuts to pinned HTTPS (one time, ~5 minutes)
+
+beam now speaks only HTTPS, with a self-signed certificate that your phone **pins**: it will talk to this exact certificate and nothing else, so nobody on the Wi-Fi can read or tamper with what you send. Old `http://` shortcuts stop working (beam logs `client sent an HTTP request to an HTTPS server`).
+
+1. **Laptop:** rebuild and start beam. The banner prints the fingerprint; you can also run `.\beam.exe fingerprint` (add `| Set-Clipboard` to copy it). The fingerprint is **public, not secret**: it only identifies the laptop, so sending it to yourself on WhatsApp is fine.
+2. **Phone, for each shortcut (Beam text, Beam secret, Beam file):**
+   - URL: change `http://` to `https://`.
+   - Open **Advanced Technical Settings → Host Verification**, change **Secure Default** to **Check Certificate Fingerprint only**, and paste the fingerprint.
+3. **Check it's the right fingerprint:** compare the first and last few pairs on the phone with the laptop screen. This first transfer is the moment trust is established (like accepting an SSH host key), so it's the one step worth doing carefully.
+4. **Prove the pin is enforced** (HTTP Shortcuts' docs suggest this too): change one character of the pinned fingerprint, share something, and confirm it **fails**. beam logs `TLS handshake error … bad certificate`. Then restore it.
+5. Share text, a secret and a file once each to confirm everything works.
+
+Notes:
+- The certificate lives in `%AppData%\beam\tls\`. It's valid for 20 years and is never regenerated silently. If its files are damaged, beam refuses to start instead of making a new one, because a new certificate means re-pinning every shortcut.
+- To roll back temporarily, run `.\beam.exe -insecure-http` (plain HTTP, loud warning) and switch the URLs back to `http://`. One port speaks one protocol at a time.
