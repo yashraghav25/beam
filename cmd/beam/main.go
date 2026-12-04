@@ -2,8 +2,10 @@
 //
 // Usage:
 //
-//	beam [flags] [serve]   run the server (default)
-//	beam [flags] token     print the bearer token to paste into the phone
+//	beam [flags] [serve]        run the server (default)
+//	beam [flags] token [show]   print the bearer token to paste into the phone
+//	beam [flags] token rotate   replace the token with a new one
+//	beam stats [flags] LOGFILE  summarize a -log-file and check the milestone exit criteria
 //
 // Flags go BEFORE the command: beam -config my.json token
 package main
@@ -25,6 +27,7 @@ import (
 	"github.com/yashraghav25/beam/internal/config"
 	"github.com/yashraghav25/beam/internal/netinfo"
 	"github.com/yashraghav25/beam/internal/server"
+	"github.com/yashraghav25/beam/internal/stats"
 	"github.com/yashraghav25/beam/internal/store"
 )
 
@@ -36,19 +39,26 @@ var version = "0.1.0-dev"
 func main() {
 	// All real work happens in run, which returns an error. main is the only place that
 	// decides the exit code, so deferred cleanups in run always execute (os.Exit skips defers).
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "beam:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, stdout io.Writer) error {
+func run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("beam", flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "config file (default: %AppData%\\beam\\config.json)")
 	port := fs.Int("port", 0, "override the port from the config file")
-	jsonLogs := fs.Bool("log-json", false, "log as JSON instead of text")
+	jsonLogs := fs.Bool("log-json", false, "log to the console as JSON instead of text")
+	logFile := fs.String("log-file", "", "also append JSON logs to this file (for 'beam stats')")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+
+	// stats only reads a log file. It must not load (or, on a fresh machine, CREATE) a config.
+	if fs.Arg(0) == "stats" {
+		return stats.Run(fs.Args()[1:], stdout, stderr)
 	}
 
 	path := *cfgPath
@@ -71,21 +81,17 @@ func run(args []string, stdout io.Writer) error {
 
 	switch cmd := fs.Arg(0); cmd {
 	case "", "serve":
-		return serve(cfg, path, created, newLogger(*jsonLogs), stdout)
+		log, closeLog, err := newLogger(stderr, *jsonLogs, *logFile)
+		if err != nil {
+			return err
+		}
+		defer closeLog()
+		return serve(cfg, path, created, log, stdout)
 	case "token":
-		// The ONLY place the token is ever printed. Never in logs, never in the startup banner.
-		fmt.Fprintln(stdout, cfg.Token)
-		return nil
+		return tokenCmd(fs.Arg(1), path, stdout, stderr)
 	default:
-		return fmt.Errorf("unknown command %q (want: serve, token)", cmd)
+		return fmt.Errorf("unknown command %q (want: serve, token, stats)", cmd)
 	}
-}
-
-func newLogger(json bool) *slog.Logger {
-	if json {
-		return slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	}
-	return slog.New(slog.NewTextHandler(os.Stderr, nil))
 }
 
 func serve(cfg config.Config, cfgPath string, created bool, log *slog.Logger, stdout io.Writer) error {

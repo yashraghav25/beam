@@ -158,7 +158,7 @@ Each milestone has an exit criterion. Don't start the next one until it's met.
 | M2 | `/v0/text` with the fake clipboard, then the Windows clipboard worker | Share from phone → Ctrl+V works. Clipboard-busy path returns 503 |
 | M3 | Sensitive mode + TTL clear guarded by the sequence number | Win+V history is empty for sensitive items. Copying something newer survives the TTL |
 | M4 | `/v0/file`: streaming, hashing, sanitizer, atomic rename | 500 MB transfer, hash verified. Killing Wi-Fi mid-transfer leaves no partial file |
-| M5 | Measurement pass + `beam token rotate` | The numbers in §1 are met and written up |
+| M5 | Measurement pass + `beam token rotate` | The numbers in §1 are met and written up in docs/M5-RESULTS.md (tooling: `-log-file` + `beam stats`) |
 
 ## 9. Test plan
 - **Unit (table-driven).** The sanitizer: `CON.txt`, `a:b.txt`, `..\..\x`, `trailing. `, emoji, 300-byte names, empty input. Plus CRLF normalization, token comparison and limiter behaviour.

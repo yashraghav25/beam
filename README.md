@@ -2,7 +2,7 @@
 
 Phone → Windows laptop, zero-click. Share text from Android; it is already on the laptop clipboard when you press Ctrl+V. Files land in a folder.
 
-Status: **M4**: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker with its own hidden window, raw Win32, retry while another app holds the clipboard, 503 after 2 s). With `X-Beam-Sensitive: 1` the text stays out of Win+V history and cloud clipboard and is cleared after 30 s if it's still there. `POST /v0/file` streams files into `Downloads\beam` (raw or multipart, SHA-256 verified, never overwrites, nothing half-written ever visible). Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+Status: **M5**: v0 is feature-complete; its exit criteria are measured with `beam stats` (procedure: [docs/M5-RESULTS.md](docs/M5-RESULTS.md)). Built so far: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker with its own hidden window, raw Win32, retry while another app holds the clipboard, 503 after 2 s). With `X-Beam-Sensitive: 1` the text stays out of Win+V history and cloud clipboard and is cleared after 30 s if it's still there. `POST /v0/file` streams files into `Downloads\beam` (raw or multipart, SHA-256 verified, never overwrites, nothing half-written ever visible). Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
 
 ## Run it (Windows, from the repo root)
 
@@ -11,6 +11,9 @@ go test -race ./...          # needs cgo for -race; plain `go test ./...` also w
 go build -o beam.exe ./cmd/beam
 .\beam.exe                   # first run creates %AppData%\beam\config.json with a new token
 .\beam.exe token             # prints the token (the only place it is ever shown)
+.\beam.exe token rotate      # new token; update the phone shortcuts and restart beam
+.\beam.exe -log-file m5.jsonl   # also write JSON logs for:
+.\beam.exe stats m5.jsonl       # counts, latency percentiles, throughput, PASS / NOT MET
 ```
 
 The firewall rule from `scripts/m0-firewall.ps1` (TCP 53318, LocalSubnet) still applies.

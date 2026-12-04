@@ -5,6 +5,7 @@
 
 # probe and benchmark output (summarise into docs/, don't commit raw local runs)
 m0-results.csv
+*.jsonl
 *.part
 
 # editors / OS
