@@ -5,35 +5,6 @@ import (
 	"unicode/utf16"
 )
 
-func TestIconPixels(t *testing.T) {
-	px := iconPixels()
-	if len(px) != iconSize*iconSize {
-		t.Fatalf("got %d pixels, want %d", len(px), iconSize*iconSize)
-	}
-	alpha := func(x, y int) uint32 { return px[y*iconSize+x] >> 24 }
-	rgb := func(x, y int) uint32 { return px[y*iconSize+x] & 0xFFFFFF }
-
-	if alpha(0, 0) != 0 || alpha(iconSize-1, iconSize-1) != 0 {
-		t.Error("corners must be transparent (it's a disc)")
-	}
-	if alpha(4, iconSize/2) != 255 || rgb(4, iconSize/2) != 0x2F6FED {
-		t.Errorf("left middle should be opaque blue disc, got alpha %d rgb %06X", alpha(4, iconSize/2), rgb(4, iconSize/2))
-	}
-	if rgb(iconSize/2+5, iconSize/2) != 0xFFFFFF {
-		t.Errorf("chevron tip should be white, got %06X", rgb(iconSize/2+5, iconSize/2))
-	}
-	// Anti-aliasing: somewhere on the rim there are partially transparent pixels.
-	partial := 0
-	for _, p := range px {
-		if a := p >> 24; a > 0 && a < 255 {
-			partial++
-		}
-	}
-	if partial < 20 {
-		t.Errorf("only %d partially transparent pixels; edges aren't anti-aliased", partial)
-	}
-}
-
 func TestTruncateUTF16(t *testing.T) {
 	enc := func(s string) []uint16 { return utf16.Encode([]rune(s)) }
 

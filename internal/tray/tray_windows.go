@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/yashraghav25/beam/internal/icon"
 )
 
 // All KnownDLLs (always loaded from System32), so loading them by bare name is safe (see D1a).
@@ -78,6 +80,7 @@ const (
 	notifyIconVersion4 = 4
 
 	mfString    = 0x0000
+	mfChecked   = 0x0008
 	mfSeparator = 0x0800
 
 	tpmRightButton = 0x0002
@@ -90,6 +93,7 @@ const (
 	cmdOpenFolder      = 1
 	cmdCopyFingerprint = 2
 	cmdQuit            = 3
+	cmdAutostart       = 4
 
 	trayID = 1
 )
@@ -396,6 +400,15 @@ func (t *Tray) showMenu() {
 	if t.opt.OnCopyFingerprint != nil {
 		appendMenu(m, mfString, cmdCopyFingerprint, "Copy TLS fingerprint")
 	}
+	autostartOn := false
+	if t.opt.AutostartEnabled != nil && t.opt.OnToggleAutostart != nil {
+		autostartOn = t.opt.AutostartEnabled()
+		flags := uintptr(mfString)
+		if autostartOn {
+			flags |= mfChecked
+		}
+		appendMenu(m, flags, cmdAutostart, "Start with Windows")
+	}
 	appendMenu(m, mfSeparator, 0, "")
 	appendMenu(m, mfString, cmdQuit, "Quit beam")
 
@@ -420,6 +433,19 @@ func (t *Tray) showMenu() {
 			}
 			t.Notify("beam", "TLS fingerprint copied to the clipboard.", "")
 		}()
+	case cmdAutostart:
+		enable := !autostartOn
+		go func() {
+			if err := t.opt.OnToggleAutostart(enable); err != nil {
+				t.Notify("beam", "Couldn't change Start with Windows: "+err.Error(), "")
+				return
+			}
+			if enable {
+				t.Notify("beam", "beam will start when you sign in to Windows.", "")
+			} else {
+				t.Notify("beam", "beam won't start with Windows anymore.", "")
+			}
+		}()
 	case cmdQuit:
 		if t.opt.OnQuit != nil {
 			go t.opt.OnQuit()
@@ -442,13 +468,13 @@ func reveal(path string) {
 	cmd.Run()
 }
 
-// makeIcon builds the icon from iconPixels. If anything fails, it falls back to the stock
+// makeIcon builds the icon from icon.Pixels. If anything fails, it falls back to the stock
 // application icon (ownIcon=false: stock icons must not be destroyed).
-func makeIcon() (icon uintptr, ownIcon bool) {
-	px := iconPixels()
+func makeIcon() (hicon uintptr, owned bool) {
+	px := icon.Pixels()
 	bi := bitmapInfo{
-		Size: 40, Width: iconSize,
-		Height:   -iconSize, // negative = rows go top to bottom, matching iconPixels
+		Size: 40, Width: icon.Size,
+		Height:   -icon.Size, // negative = rows go top to bottom, matching icon.Pixels
 		Planes:   1,
 		BitCount: 32,
 	}
@@ -458,8 +484,8 @@ func makeIcon() (icon uintptr, ownIcon bool) {
 		defer procDeleteObject.Call(color)
 		// 0xAARRGGBB in little-endian memory is the bytes B,G,R,A: exactly a 32-bit DIB's layout.
 		procRtlMoveMemory.Call(bits, uintptr(unsafe.Pointer(&px[0])), uintptr(len(px)*4))
-		mask := make([]byte, iconSize*iconSize/8) // 1 bit per pixel, all 0; alpha does the work
-		hbmMask, _, _ := procCreateBitmap.Call(iconSize, iconSize, 1, 1, uintptr(unsafe.Pointer(&mask[0])))
+		mask := make([]byte, icon.Size*icon.Size/8) // 1 bit per pixel, all 0; alpha does the work
+		hbmMask, _, _ := procCreateBitmap.Call(icon.Size, icon.Size, 1, 1, uintptr(unsafe.Pointer(&mask[0])))
 		if hbmMask != 0 {
 			defer procDeleteObject.Call(hbmMask)
 			ii := iconInfo{FIcon: 1, HbmMask: hbmMask, HbmColor: color}

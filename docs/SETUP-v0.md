@@ -93,3 +93,27 @@ go build -ldflags "-H=windowsgui" -o beam-tray.exe ./cmd/beam
 
 **Start with Windows** (optional): press Win+R, type `shell:startup`, and in that folder create a shortcut with target
 `C:\Users\ragha\Projects\beam\beam-tray.exe -log-file %LOCALAPPDATA%\beam\beam.jsonl`.
+
+## 7. v1.5: install, uninstall, start with Windows
+
+**Install** from a release zip (or from your own build folder holding `beam.exe` and `beam-tray.exe`):
+```
+.\beam.exe install
+```
+| Step | Where | Admin? |
+|---|---|---|
+| Copies `beam.exe`, `beam-tray.exe` and `beam.ico` | `%LOCALAPPDATA%\Programs\beam` | no |
+| Start menu entry "beam" (starts the no-console build, logging to `%LOCALAPPDATA%\beam\beam.jsonl`) | your Start menu | no |
+| Listed in **Settings → Apps** with an Uninstall button | `HKCU\...\Uninstall\beam` | no |
+| Inbound firewall rule `beam-tcp-<port>` (local subnet, Private networks) | Windows Firewall | **yes: one UAC prompt** (decline it with no harm; `-no-firewall` skips it) |
+
+Running it again **upgrades in place** and keeps your token, certificate and settings. beam must not be running (quit it from the tray first: Windows can't overwrite a running program).
+
+**Start with Windows** is **off** unless you turn it on: tray icon → right-click → **Start with Windows** (a tick shows it's on), or `beam autostart on|off|status`. It's also visible, and can be disabled, in Task Manager → Startup apps; beam's checkbox reflects that too.
+
+**Uninstall**: Settings → Apps → beam → Uninstall, or `beam uninstall`. It removes the program, the Start menu entry, the Apps entry, the autostart entry and the firewall rule (one UAC prompt). It **keeps** your settings, token and certificate (`-purge` deletes them; reinstalling then means re-pinning every phone shortcut) and **never** touches received files in `Downloads\beam` or anything else you put in the install folder.
+
+Check it on your machine without touching the real Start menu or Apps list (a sandboxed install + uninstall):
+```
+$env:BEAM_INSTALL_TEST=1; go test ./internal/install/ -v -count=1; Remove-Item Env:BEAM_INSTALL_TEST
+```

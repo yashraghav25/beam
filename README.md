@@ -2,7 +2,7 @@
 
 Phone → Windows laptop, zero-click. Share text from Android; it is already on the laptop clipboard when you press Ctrl+V. Files land in a folder.
 
-Status: **v1.4**: a **tray icon with notifications** (SETUP §6). Since v1.1 beam speaks **HTTPS with a pinned self-signed certificate** (switching your shortcuts: [docs/SETUP-v0.md §4](docs/SETUP-v0.md)). v0's exit criteria are measured with `beam stats` ([docs/M5-RESULTS.md](docs/M5-RESULTS.md)). Built so far: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker with its own hidden window, raw Win32, retry while another app holds the clipboard, 503 after 2 s). With `X-Beam-Sensitive: 1` the text stays out of Win+V history and cloud clipboard and is cleared after 30 s if it's still there. `POST /v0/file` streams files into `Downloads\beam` (raw or multipart, SHA-256 verified, never overwrites, nothing half-written ever visible). Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+Status: **v1.5**: **packaging**: reproducible release zips, `beam install` / `beam uninstall`, and an opt-in "Start with Windows" (SETUP §7, [docs/RELEASING.md](docs/RELEASING.md)). Since v1.4 a **tray icon with notifications** (SETUP §6). Since v1.1 beam speaks **HTTPS with a pinned self-signed certificate** (switching your shortcuts: [docs/SETUP-v0.md §4](docs/SETUP-v0.md)). v0's exit criteria are measured with `beam stats` ([docs/M5-RESULTS.md](docs/M5-RESULTS.md)). Built so far: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker with its own hidden window, raw Win32, retry while another app holds the clipboard, 503 after 2 s). With `X-Beam-Sensitive: 1` the text stays out of Win+V history and cloud clipboard and is cleared after 30 s if it's still there. `POST /v0/file` streams files into `Downloads\beam` (raw or multipart, SHA-256 verified, never overwrites, nothing half-written ever visible). Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
 
 ## Run it (Windows, from the repo root)
 
@@ -16,6 +16,11 @@ go build -o beam.exe ./cmd/beam
 .\beam.exe -insecure-http    # plain HTTP, only while migrating shortcuts
 .\beam.exe -no-tray          # no tray icon / notifications
 go build -ldflags "-H=windowsgui" -o beam-tray.exe ./cmd/beam   # no console window (SETUP §6)
+.\beam.exe install           # per-user install: Start menu, Settings > Apps, firewall rule (one UAC prompt)
+.\beam.exe uninstall         # undo it (add -purge to also delete settings/token/certificate)
+.\beam.exe autostart on|off  # opt-in "Start with Windows" (also a tray menu item); off by default
+.\beam.exe version
+go run ./tools/release -version vX.Y.Z   # reproducible release zip + SHA256SUMS (docs/RELEASING.md)
 .\beam.exe -log-file m5.jsonl   # also write JSON logs for:
 .\beam.exe stats m5.jsonl       # counts, latency percentiles, throughput, PASS / NOT MET
 ```

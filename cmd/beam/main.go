@@ -6,6 +6,11 @@
 //	beam [flags] token [show]   print the bearer token to paste into the phone
 //	beam [flags] token rotate   replace the token with a new one
 //	beam [flags] fingerprint    print the TLS certificate fingerprint to pin in the phone
+//	beam version                print the version (stamped in by tools/release)
+//	beam install                install for this Windows user (Start menu, Settings > Apps, firewall)
+//	beam uninstall [-purge]     remove it again
+//	beam autostart on|off|status   opt-in "Start with Windows" (also in the tray menu)
+//	beam firewall add|remove -port N   the inbound rule (install runs this elevated)
 //
 // On Windows, beam also shows a tray icon with notifications (disable with -no-tray).
 //
@@ -27,10 +32,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/yashraghav25/beam/internal/clipboard"
 	"github.com/yashraghav25/beam/internal/config"
+	"github.com/yashraghav25/beam/internal/install"
 	"github.com/yashraghav25/beam/internal/netinfo"
 	"github.com/yashraghav25/beam/internal/server"
 	"github.com/yashraghav25/beam/internal/stats"
@@ -70,6 +77,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if fs.Arg(0) == "stats" {
 		return stats.Run(fs.Args()[1:], stdout, stderr)
 	}
+	if fs.Arg(0) == "version" {
+		fmt.Fprintf(stdout, "beam %s (%s, %s/%s)\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		return nil
+	}
 
 	path := *cfgPath
 	if path == "" {
@@ -78,6 +89,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
+
+	// These must work WITHOUT loading the config: uninstall even when the config is broken, and
+	// firewall because it may run elevated as a different Windows account (see firewallCmd).
+	switch fs.Arg(0) {
+	case "uninstall":
+		return uninstallCmd(fs.Args()[1:], path, stdout, stderr)
+	case "firewall":
+		return firewallCmd(fs.Args()[1:], stderr)
+	case "autostart":
+		return autostartCmd(fs.Args()[1:], stdout)
+	}
+
 	cfg, created, err := config.LoadOrCreate(path)
 	if err != nil {
 		return err
@@ -99,6 +122,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return serve(serveOptions{cfg: cfg, cfgPath: path, created: created, insecureHTTP: *insecureHTTP, noTray: *noTray}, log, stdout)
 	case "token":
 		return tokenCmd(fs.Arg(1), path, stdout, stderr)
+	case "install":
+		return installCmd(fs.Args()[1:], cfg, stdout, stderr)
 	case "fingerprint":
 		id, created, err := tlscert.LoadOrCreate(tlsDir(path), cfg.Name)
 		if err != nil {
@@ -110,7 +135,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, id.Fingerprint) // alone on stdout, so it can be piped or captured
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (want: serve, token, fingerprint, stats)", cmd)
+		return fmt.Errorf("unknown command %q (want: serve, token, fingerprint, stats, version, install, uninstall, autostart, firewall)", cmd)
 	}
 }
 
@@ -199,12 +224,22 @@ func serve(o serveOptions, log *slog.Logger, stdout io.Writer) error {
 			defer cancel()
 			return clip.SetText(c, fingerprint, clipboard.Options{})
 		}
-		tr, err := tray.Start(tray.Options{
+		topt := tray.Options{
 			Tooltip:           trayTooltip(scheme, cfg.Port),
 			DownloadDir:       files.Dir(),
 			OnCopyFingerprint: copyFingerprint,
 			OnQuit:            quit,
-		})
+		}
+		// "Start with Windows" checkbox: OFF unless you turn it on. The registry is the single
+		// source of truth (it's also what Task Manager > Startup apps shows), so the checkbox reads
+		// it every time the menu opens instead of remembering a copy.
+		if layout, err := install.DefaultLayout(os.Getenv); err == nil {
+			if self, err := os.Executable(); err == nil {
+				topt.AutostartEnabled = func() bool { on, _, _ := install.AutostartStatus(layout); return on }
+				topt.OnToggleAutostart = func(enable bool) error { return install.SetAutostart(layout, enable, self) }
+			}
+		}
+		tr, err := tray.Start(topt)
 		switch {
 		case errors.Is(err, tray.ErrUnsupported):
 			// not Windows: nothing to say

@@ -3,16 +3,19 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/yashraghav25/beam/internal/config"
+	"github.com/yashraghav25/beam/internal/install"
 )
 
 // runBeam runs the CLI in-process, like typing "beam <args>" in a terminal.
@@ -239,5 +242,69 @@ func TestLogFile_CreatesMissingFolder(t *testing.T) {
 	b, err := os.ReadFile(logPath)
 	if err != nil || !strings.Contains(string(b), `"msg":"hello"`) {
 		t.Fatalf("log file = %q, err = %v", b, err)
+	}
+}
+
+// The setup commands must work without a config file, and must NEVER touch the real machine from
+// a test. On Windows "uninstall" and "firewall add" reach the real registry keys, the real Start
+// menu and a real UAC prompt, so the install package's test guard must refuse them; this test
+// proves the guard is wired in end to end. (An earlier version of this test assumed these
+// commands only ever said "only on Windows" and, on Windows, sat at a UAC prompt for 10 minutes.)
+func TestSetupCommands_NoConfigSideEffects(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	for _, args := range [][]string{
+		{"uninstall"},
+		{"firewall", "add", "-port", "53318"},
+		{"autostart", "status"}, // read-only: allowed to really run
+	} {
+		_, _, err := runBeam(t, append([]string{"-config", cfgPath}, args...)...)
+		if _, statErr := os.Stat(cfgPath); statErr == nil {
+			t.Fatalf("%v created a config file; it must work without one", args)
+		}
+		if args[0] == "autostart" {
+			continue
+		}
+		switch {
+		case runtime.GOOS != "windows":
+			if !errors.Is(err, install.ErrUnsupported) {
+				t.Errorf("%v: err = %v; want 'only on Windows'", args, err)
+			}
+		case errors.Is(err, install.ErrRealSystemInTest):
+			// the guard stopped it before anything changed
+		case args[0] == "uninstall" && err != nil && strings.Contains(err.Error(), "beam is running"):
+			// a real beam is on the port, so uninstall stopped even earlier: also nothing changed
+		default:
+			t.Errorf("%v: err = %v; want ErrRealSystemInTest (the test guard must stop real changes)", args, err)
+		}
+	}
+}
+
+func TestFirewall_RequiresPort(t *testing.T) {
+	_, _, err := runBeam(t, "firewall", "add")
+	if runtime.GOOS != "windows" {
+		if !errors.Is(err, install.ErrUnsupported) {
+			t.Fatalf("err = %v; want 'only on Windows'", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), "-port") {
+		t.Fatalf("err = %v; want a usage error asking for -port", err)
+	}
+}
+
+func TestPeekPort_ToleratesMissingAndBrokenConfig(t *testing.T) {
+	dir := t.TempDir()
+	if p := peekPort(filepath.Join(dir, "missing.json")); p != config.DefaultPort {
+		t.Fatalf("missing config: %d", p)
+	}
+	broken := filepath.Join(dir, "broken.json")
+	os.WriteFile(broken, []byte("{nope"), 0o600)
+	if p := peekPort(broken); p != config.DefaultPort {
+		t.Fatalf("broken config: %d", p)
+	}
+	custom := filepath.Join(dir, "custom.json")
+	os.WriteFile(custom, []byte(`{"port":9000}`), 0o600)
+	if p := peekPort(custom); p != 9000 {
+		t.Fatalf("custom port: %d", p)
 	}
 }
