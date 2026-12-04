@@ -5,8 +5,7 @@ Do §1 **before writing any code**. If the phone can't reach the laptop, nothing
 ## 1. M0: can the phone reach the laptop at all?
 
 1. Connect both devices to the same Wi-Fi, and turn off mobile data on the phone while testing so nothing silently goes over the cellular network.
-2. In an **admin** PowerShell at the repo root, run `.\scripts\m0-firewall.ps1`. On your home network, add `-SetPrivate`. The script adds a **port-based** allow rule (every rebuild changes the binary path, so a program-based rule would stop matching), scoped to `LocalSubnet` so the port is never open to the internet. It also finds stray block rules left by a cancelled firewall prompt. If a "blocked some features" prompt ever appears, allow it on Private networks.
-   - If PowerShell refuses to run the script: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+2. Open the port. In an **admin** PowerShell: `beam.exe firewall add -port 53318` (`beam install` does this for you; M0 originally used a PowerShell script, since removed). It adds a **port-based** allow rule (every rebuild changes the binary path, so a program-based rule would stop matching), scoped to `LocalSubnet` so the port is never open to the internet, on **Private** networks only: set your home Wi-Fi to Private. If a "blocked some features" prompt ever appears, allow it on Private networks.
 3. Build and run the probe (needs Go ≥ 1.22; `winget install GoLang.Go`):
    `go build -o m0probe.exe .\tools\m0probe\main.go` then `.\m0probe.exe`
 4. Open the printed Wi-Fi URL in the phone's browser. A green box means the laptop is reachable. Press **Full run** and copy the numbers into `docs/M0-RESULTS.md`.

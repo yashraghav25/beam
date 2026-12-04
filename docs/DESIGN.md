@@ -48,9 +48,7 @@ beam/
 │   ├── store/                 streaming file writer, filename sanitizer, collision naming
 │   ├── notify/                notify_windows.go, notify_log.go
 │   └── netinfo/               enumerate LAN IPv4 candidates, flag virtual adapters
-├── scripts/                   firewall rule helper (PowerShell), later
-├── docs/
-└── experiments/qrxfer/        SEPARATE go.mod — keeps experimental deps out of beam
+└── docs/
 ```
 
 **Interfaces** (described in prose because there's no code yet):
@@ -152,7 +150,7 @@ beam/
 | D9 | (v1.3) No discovery code: a fixed IP via a DHCP reservation in the router | Measured on the home setup: the phone can't reach `chronic.local` (Chrome: site can't be reached) and the router doesn't register device names (`chronic` → `DNS_PROBE_FINISHED_NXDOMAIN`). `Resolve-DnsName chronic.local` on the laptop itself answered, but with **two different IPv4 addresses** (Wi-Fi plus a virtual adapter), so even a phone that resolved `.local` could receive an unreachable address. A router setting solves the real problem (a changing IP) reliably, with no code | v2 native app: Android's NSD (DNS-SD) API, advertising only the Wi-Fi interface |
 | D10 | (v1.4) Tray icon via raw Win32 (`Shell_NotifyIcon`), notifications as tray "balloons", which Windows 10/11 shows as toasts. Hidden window + `GetMessage` loop on one locked OS thread (like the clipboard worker); other goroutines reach it with `PostMessage`, never by calling into it. Re-adds the icon on Explorer's `TaskbarCreated` broadcast. Icon drawn in code (anti-aliased), struct layouts checked at compile time | Real WinRT toasts need COM, an AppUserModelID and a Start-menu shortcut; balloons give the same visible result with zero dependencies. **Notifications never contain shared text**: Windows keeps notification history, which would be one more copy of your text outside beam's control (the M3 principle). Notify never blocks a request handler | If actions in notifications (buttons, reply) are ever wanted: WinRT toasts |
 | D11 | (v1.5) Per-user install built into beam (`beam install` / `uninstall`), not an MSI/Inno installer. Everything under the user's profile and HKCU; the firewall rule is the only admin step, done by re-launching beam elevated (ShellExecuteEx "runas") with a fixed command that never reads a config (the elevated account may differ). "Start with Windows" = HKCU Run key, off by default, its state read from Run + Task Manager's StartupApproved. Self-deletion via a hidden PowerShell helper that waits for the uninstalling process itself to exit (v1.5.1; v1.5.0 waited a fixed 2 s and lost the race whenever the Settings > Apps window stayed open). The elevated child carries a hidden `-elevated` flag and may never elevate again; the wait for it is bounded (2 min). `-purge` only ever deletes folders named exactly "beam"; received files are never deleted | Zero dependencies, no machine-wide changes for a per-user tool, and every step is reversible and idempotent. Release builds are reproducible from a clean tagged commit (docs/RELEASING.md) | If machine-wide installs or enterprise deployment ever matter: MSI |
-| D6 | qrxfer is a separate Go module | Experimental dependencies (raptorgo needs Go ≥ 1.26, plus QR libraries) shouldn't leak into beam | **Shelved (2026-12-04):** no webcam on the target laptop, the wrong direction for optical transfer, and Wi-Fi is already ~126 Mbps; see EXPERIMENT.md |
+| D6 | qrxfer is a separate Go module | Experimental dependencies (raptorgo needs Go ≥ 1.26, plus QR libraries) shouldn't leak into beam | **Shelved (2026-12-04):** no webcam on the target laptop, the wrong direction for optical transfer, and Wi-Fi is already ~126 Mbps. The experiment folder was removed from the repo; its notes are in git history |
 
 ## 8. Milestones
 
@@ -165,7 +163,7 @@ Each milestone has an exit criterion. Don't start the next one until it's met.
 | M2 | `/v0/text` with the fake clipboard, then the Windows clipboard worker | Share from phone → Ctrl+V works. Clipboard-busy path returns 503 |
 | M3 | Sensitive mode + TTL clear guarded by the sequence number | Win+V history is empty for sensitive items. Copying something newer survives the TTL |
 | M4 | `/v0/file`: streaming, hashing, sanitizer, atomic rename | 500 MB transfer, hash verified. Killing Wi-Fi mid-transfer leaves no partial file |
-| M5 | Measurement pass + `beam token rotate` | The numbers in §1 are met and written up in docs/M5-RESULTS.md (tooling: `-log-file` + `beam stats`) |
+| M5 | Measurement pass + `beam token rotate` | The numbers in §1 are met (tooling: `-log-file` + `beam stats`). The written measurement pass was dropped on 2026-12-04; the tooling stays |
 
 ## 9. Test plan
 - **Unit (table-driven).** The sanitizer: `CON.txt`, `a:b.txt`, `..\..\x`, `trailing. `, emoji, 300-byte names, empty input. Plus CRLF normalization, token comparison and limiter behaviour.

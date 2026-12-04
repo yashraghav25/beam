@@ -1,50 +1,119 @@
 # beam
 
-Phone → Windows laptop, zero-click. Share text from Android; it is already on the laptop clipboard when you press Ctrl+V. Files land in a folder.
+Send text, passwords and files from your Android phone to your Windows PC over your own Wi-Fi. Share something on the phone, press **Ctrl+V** on the PC. No cloud, no account, no app to open on the PC.
 
-Status: **v1.5**: **packaging**: reproducible release zips, `beam install` / `beam uninstall`, and an opt-in "Start with Windows" (SETUP §7, [docs/RELEASING.md](docs/RELEASING.md)). Since v1.4 a **tray icon with notifications** (SETUP §6). Since v1.1 beam speaks **HTTPS with a pinned self-signed certificate** (switching your shortcuts: [docs/SETUP-v0.md §4](docs/SETUP-v0.md)). v0's exit criteria are measured with `beam stats` ([docs/M5-RESULTS.md](docs/M5-RESULTS.md)). Built so far: `POST /v0/text` puts shared text on the Windows clipboard (one OS-thread-locked worker with its own hidden window, raw Win32, retry while another app holds the clipboard, 503 after 2 s). With `X-Beam-Sensitive: 1` the text stays out of Win+V history and cloud clipboard and is cleared after 30 s if it's still there. `POST /v0/file` streams files into `Downloads\beam` (raw or multipart, SHA-256 verified, never overwrites, nothing half-written ever visible). Zero third-party dependencies. M0 baseline: [docs/M0-RESULTS.md](docs/M0-RESULTS.md).
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/share-sheet.jpg" width="200" alt="Android share sheet with HTTP Shortcuts in the list of apps"><br>1. Share as usual</td>
+    <td align="center"><img src="docs/images/pick-shortcut.jpg" width="200" alt="HTTP Shortcuts asking which beam shortcut to run"><br>2. Pick a beam shortcut</td>
+    <td align="center"><img src="docs/images/notification.png" width="300" alt="Windows notification: beam file saved"><br>3. It's on the PC</td>
+  </tr>
+</table>
 
-## Run it (Windows, from the repo root)
+## Why beam
+
+- **Text goes straight to the clipboard.** Nothing to accept or copy on the PC; just paste.
+- **Secret mode for passwords and OTPs.** Kept out of Windows clipboard history (Win+V) and cloud clipboard, and wiped after 30 seconds unless you've copied something newer.
+- **Files land in `Downloads\beam`**, with their original names. Click the notification to open the folder.
+- **Stays on your network.** Nothing goes through the internet. HTTPS with a pinned certificate plus a secret token, and the firewall rule only accepts your local network.
+- **Small and boring.** One Windows program with no dependencies, a tray icon, and an ordinary install and uninstall.
+
+The usual alternatives: messaging yourself on WhatsApp or by email sends things through the internet and leaves passwords in a chat history. Quick Share needs Bluetooth, and Phone Link's copy-paste works only on some phones. If you need two-way transfers or other devices, [LocalSend](https://localsend.org) is excellent. beam does one thing, phone to Windows clipboard, in two taps.
+
+## What you need
+
+- A Windows 10 or 11 PC (64-bit) and an Android phone, **on the same Wi-Fi**
+- The free [HTTP Shortcuts](https://http-shortcuts.rmy.ch) app on the phone, listed in the stores as *HTTP Request Shortcuts* ([Play Store](https://play.google.com/store/apps/details?id=ch.rmy.android.http_shortcuts), [F-Droid](https://f-droid.org/packages/ch.rmy.android.http_shortcuts/))
+- About 10 minutes, once
+
+## Set up the PC
+
+1. Download the latest `beam-vX.Y.Z-windows-amd64.zip` from [Releases](https://github.com/yashraghav25/beam/releases/latest) and unzip it.
+2. Open PowerShell in that folder and run:
+   ```
+   .\beam.exe install
+   ```
+   Click **Yes** when Windows asks for permission. That step adds the firewall rule.
+3. Start **beam** from the Start menu. A blue icon appears in the tray. Hover over it to see the PC's address, for example `https://192.168.29.20:53318`.
+4. Get the two values the phone needs:
+   ```
+   $beam = "$env:LOCALAPPDATA\Programs\beam\beam.exe"
+   & $beam token
+   & $beam fingerprint
+   ```
+   The **token** is a password. Type it into the phone, or send it to yourself privately and delete the message afterwards. The **fingerprint** is public, so it's fine to send it any way you like.
+
+> **"Windows protected your PC"?** beam isn't code-signed (signing costs money every year), so SmartScreen warns about it. Click **More info → Run anyway**. You can check that your zip is the published one: `Get-FileHash` should match the line in `SHA256SUMS` on the release page.
+
+**Tip:** your router may give the PC a new address after a restart, and then the shortcuts stop working. To stop that, reserve the address in your router ([how](docs/SETUP-v0.md#5-v13-give-the-laptop-a-fixed-ip-dhcp-reservation-5-minutes)).
+
+## Set up the phone
+
+You'll make three shortcuts in HTTP Shortcuts: **Beam text**, **Beam secret** and **Beam file**. Wherever this says `<PC address>`, use the address from the tray icon.
+
+**1. Create the variable `shared`.** It receives whatever text you share. In the app: ⋮ → **Variables** → **+** → **Text Input**, name it `shared`, then turn on **Multiline** and **Allow Receiving Value from Share Dialog**, and set it to receive **Text only**.
+
+**2. Create "Beam text"** (**+** → Regular shortcut):
+
+| Setting | Value |
+|---|---|
+| Basic Request Settings | Method `POST`, URL `<PC address>/v0/text` |
+| Request Headers | `Authorization` = `Bearer <your token>` |
+| Request Body / Parameters | Custom Text, Content-Type `text/plain; charset=utf-8`, body `{shared}` (insert it with the `{}` button) |
+| Advanced Technical Settings | Host Verification **Check Certificate Fingerprint only**, then paste the fingerprint |
+
+**3. Create "Beam secret".** Long-press Beam text → **Duplicate**, rename it, and add one more header: `X-Beam-Sensitive` = `1`.
+
+**4. Create "Beam file".** Use the same header and fingerprint as Beam text, with URL `<PC address>/v0/file`. Under Request Body / Parameters, choose **Parameters (form-data)** and add a parameter named `file` of type **File**.
+
+<details>
+<summary><b>Screenshots of each setting</b></summary>
+<br>
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/text-variable.jpg" width="220" alt="The shared variable: multiline, allow receiving value from share dialog, text only"><br>Variable <code>shared</code></td>
+    <td align="center"><img src="docs/images/text-url.jpg" width="220" alt="Basic request settings: POST to the /v0/text URL"><br>Beam text: URL</td>
+    <td align="center"><img src="docs/images/text-headers.jpg" width="220" alt="Request headers: Authorization Bearer token"><br>Beam text: header</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/text-body.jpg" width="220" alt="Request body: custom text, text/plain, {shared}"><br>Beam text: body</td>
+    <td align="center"><img src="docs/images/fingerprint.jpg" width="220" alt="Advanced technical settings: check certificate fingerprint only"><br>Fingerprint (all three)</td>
+    <td align="center"><img src="docs/images/secret-headers.jpg" width="220" alt="Beam secret headers: Authorization and X-Beam-Sensitive 1"><br>Beam secret: headers</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/file-body.jpg" width="220" alt="Beam file body: form-data with a parameter named file of type File"><br>Beam file: body</td>
+    <td align="center"><img src="docs/images/shortcuts.jpg" width="220" alt="HTTP Shortcuts home screen with the three beam shortcuts"><br>The finished shortcuts</td>
+    <td align="center"><img src="docs/images/file-result.jpg" width="220" alt="Beam file result dialog after a successful upload"><br>A file was received</td>
+  </tr>
+</table>
+</details>
+
+## Use it
+
+| To send | Share it, then pick | On the PC |
+|---|---|---|
+| A link or text | **Beam text** | It's on the clipboard: press Ctrl+V |
+| A password or OTP | **Beam secret** | Same, but not saved in clipboard history, and wiped after 30 s |
+| A photo or file | **Beam file** | Saved in `Downloads\beam`; click the notification to open it |
+
+Limits: 64 KiB of text per share, 4 GiB per file. Right-click the tray icon to open the download folder, copy the fingerprint, turn **Start with Windows** on or off (it's off by default), or quit.
+
+<img src="docs/images/tray-menu.png" width="300" alt="beam tray menu: open download folder, copy TLS fingerprint, start with Windows, quit">
+
+## Good to know
+
+- **Phone can't connect?** Windows must treat your Wi-Fi as a **Private** network, because the firewall rule only applies there: Settings → Network & internet → Wi-Fi → your network → **Private network**. Also check that the address in the shortcuts still matches the tray icon.
+- **One direction only:** phone to PC. Both devices must be on the same Wi-Fi, and some hostel, office or café networks block devices from talking to each other.
+- **If the token leaks,** anyone on your Wi-Fi could paste into your clipboard. Run `& $beam token rotate`, restart beam, then update the three shortcuts.
+- **Uninstall** from Settings → Apps → beam. Your token and certificate are kept, so reinstalling needs no phone changes. `& $beam uninstall -purge` deletes them too. Received files are never deleted.
+
+## Build from source
+
+Go 1.24+, Windows. There are no third-party dependencies.
 
 ```
-go test -race ./...          # needs cgo for -race; plain `go test ./...` also works
+go test ./...
 go build -o beam.exe ./cmd/beam
-.\beam.exe                   # first run creates %AppData%\beam\config.json with a new token
-.\beam.exe token             # prints the token (the only place it is ever shown)
-.\beam.exe token rotate      # new token; update the phone shortcuts and restart beam
-.\beam.exe fingerprint       # TLS certificate fingerprint to pin in each shortcut (public, not secret)
-.\beam.exe -insecure-http    # plain HTTP, only while migrating shortcuts
-.\beam.exe -no-tray          # no tray icon / notifications
-go build -ldflags "-H=windowsgui" -o beam-tray.exe ./cmd/beam   # no console window (SETUP §6)
-.\beam.exe install           # per-user install: Start menu, Settings > Apps, firewall rule (one UAC prompt)
-.\beam.exe uninstall         # undo it (add -purge to also delete settings/token/certificate)
-.\beam.exe autostart on|off  # opt-in "Start with Windows" (also a tray menu item); off by default
-.\beam.exe version
-go run ./tools/release -version vX.Y.Z   # reproducible release zip + SHA256SUMS (docs/RELEASING.md)
-.\beam.exe -log-file m5.jsonl   # also write JSON logs for:
-.\beam.exe stats m5.jsonl       # counts, latency percentiles, throughput, PASS / NOT MET
 ```
 
-The firewall rule from `scripts/m0-firewall.ps1` (TCP 53318, LocalSubnet) still applies.
-
-Real-clipboard tests (they overwrite whatever you have copied, so they're opt-in):
-
-```
-$env:BEAM_CLIPBOARD_TEST=1; go test ./internal/clipboard/ -v; Remove-Item Env:BEAM_CLIPBOARD_TEST
-```
-
-| Doc | What it answers |
-|---|---|
-| [docs/DESIGN.md](docs/DESIGN.md) | Architecture, package layout, decisions, milestones, test plan |
-| [docs/PROTOCOL-v0.md](docs/PROTOCOL-v0.md) | The exact HTTP API the phone talks to |
-| [docs/SETUP-v0.md](docs/SETUP-v0.md) | Network de-risking, firewall, phone-side config (HTTP Shortcuts) |
-| [experiments/qrxfer/EXPERIMENT.md](experiments/qrxfer/EXPERIMENT.md) | RaptorQ-over-animated-QR benchmark: **shelved** (no webcam; see the note at the top) |
-
-## Roadmap
-
-| Version | Scope |
-|---|---|
-| **v0** | Go receiver on Windows. Plain HTTP + bearer token. Text → clipboard (with sensitive mode), single-shot file upload. Phone = HTTP Shortcuts app. |
-| v1 | **v1.1 done:** HTTPS + pinned self-signed certificate. **v1.3 done:** fixed IP via DHCP reservation, no discovery code (DESIGN D9). **v1.4 done:** tray icon + notifications (D10). Later: v1.2 QR pairing |
-| v2 | Native Android share target + Quick Settings tile, resumable chunked files, LocalSend-protocol adapter |
-| v3 | Hotspot detection, E2E-encrypted relay fallback (PAKE) |
+How it works and why: [DESIGN](docs/DESIGN.md) · the HTTP API: [PROTOCOL](docs/PROTOCOL-v0.md) · setup details and history: [SETUP](docs/SETUP-v0.md) · making a release: [RELEASING](docs/RELEASING.md)

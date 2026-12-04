@@ -67,8 +67,8 @@ func DefaultLayout(getenv func(string) string) (Layout, error) {
 func FirewallRuleName(port int) string { return fmt.Sprintf("beam-tcp-%d", port) }
 
 // netshAddArgs: allow inbound TCP on the port, from the local subnet only (never the internet),
-// on Private networks only (home Wi-Fi, not a cafe). Port-based, not program-based: see D-notes
-// in scripts/m0-firewall.ps1. No spaces in any token, so no quoting questions for netsh.
+// on Private networks only (home Wi-Fi, not a cafe). Port-based, not program-based: every
+// rebuild changes the exe path, which a program rule would stop matching. No spaces in any token, so no quoting questions for netsh.
 func netshAddArgs(port int) []string {
 	return []string{"advfirewall", "firewall", "add", "rule",
 		"name=" + FirewallRuleName(port), "dir=in", "action=allow", "protocol=TCP",

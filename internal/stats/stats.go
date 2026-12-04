@@ -158,7 +158,7 @@ func CheckM2(s *Summary, t Thresholds) (Verdict, []string) {
 		why = append(why, fmt.Sprintf("only %d shares; the criterion needs %d", s.TextCopied, t.MinShares))
 	}
 	if len(s.SincePhoneMs) == 0 {
-		why = append(why, "end-to-end latency not measured: the phone didn't send X-Beam-Sent-At (see docs/M5-RESULTS.md)")
+		why = append(why, "end-to-end latency not measured: the phone didn't send an X-Beam-Sent-At header")
 		if failed > 0 || s.TextCopied < t.MinShares {
 			return NotMet, append(why, notes...)
 		}
