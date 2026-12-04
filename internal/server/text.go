@@ -105,6 +105,7 @@ func (s *Server) handleText(w http.ResponseWriter, r *http.Request) {
 		attrs = append(attrs, "since_phone_ms", s.now().UnixMilli()-sent)
 	}
 	s.log.Info("text copied", attrs...)
+	s.noticeTextCopied(utf8.RuneCount(body), opt.Sensitive)
 	w.WriteHeader(http.StatusNoContent)
 }
 

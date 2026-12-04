@@ -121,6 +121,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		"ms", elapsed.Milliseconds(),
 		"mbps", mbps(res.Size, elapsed),
 	)
+	s.noticeFileSaved(res.Name, res.Path, res.Size)
 	writeJSON(w, http.StatusCreated, map[string]any{"name": res.Name, "size": res.Size, "sha256": res.SHA256})
 }
 

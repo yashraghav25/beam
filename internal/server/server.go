@@ -31,6 +31,7 @@ type Options struct {
 	Now       func() time.Time // nil = time.Now; tests inject a fake clock
 	Clipboard Clipboard        // required
 	Files     FileStore        // required
+	Notifier  Notifier         // optional: nil = no notifications
 }
 
 type Server struct {
@@ -43,6 +44,7 @@ type Server struct {
 	started   time.Time
 	clip      Clipboard
 	files     FileStore
+	notify    Notifier
 }
 
 func New(o Options) *Server {
@@ -71,6 +73,7 @@ func New(o Options) *Server {
 		started:   now(),
 		clip:      o.Clipboard,
 		files:     o.Files,
+		notify:    notifierOrNoop(o.Notifier),
 	}
 }
 
@@ -129,4 +132,11 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func notifierOrNoop(n Notifier) Notifier {
+	if n == nil {
+		return noopNotifier{}
+	}
+	return n
 }

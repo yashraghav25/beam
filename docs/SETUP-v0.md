@@ -64,3 +64,32 @@ Your router hands out IP addresses (DHCP) and may give the laptop a different on
 5. **Check it held.** Reconnect Wi-Fi (or run `ipconfig /release` then `ipconfig /renew`) and confirm the IPv4 address is unchanged. Re-check after the next router reboot.
 
 Limits: this only fixes your home network. On another network (hostel, hotspot) the IP differs and the shortcuts need editing; that's what a native app with real discovery would solve (v2).
+
+## 6. v1.4: tray icon, notifications, running without a console
+
+beam now shows a **blue icon in the notification area** (by the clock; it may start inside the **^** overflow, so drag it onto the taskbar to keep it visible) and a Windows notification for every share:
+
+| Event | Notification |
+|---|---|
+| Text copied | "beam: text copied: 42 characters on the clipboard" (the text itself is **never** shown; Windows keeps notifications in its history, Win+N) |
+| Secret copied | "beam: secret copied: cleared in 30 s" |
+| File saved | "beam: file saved: IMG_2041.jpg (3.5 MB)". **Click it** to open Explorer with the file selected |
+
+Tray icon: **left-click** opens the download folder; **right-click** gives *Open download folder*, *Copy TLS fingerprint*, *Quit beam* (a clean shutdown, same as Ctrl+C). `-no-tray` turns all of this off.
+
+Check it works (shows a test icon and notification for a few seconds):
+```
+$env:BEAM_TRAY_TEST=1; go test ./internal/tray/ -run Live -v -count=1; Remove-Item Env:BEAM_TRAY_TEST
+```
+No notification? Check Settings → System → Notifications: notifications are on, Do Not Disturb is off, and the sender is allowed.
+
+**Running without a console window** (optional). Build a GUI-subsystem binary; it has no console, so the tray is how you control it and the log file is its only output:
+```
+go build -ldflags "-H=windowsgui" -o beam-tray.exe ./cmd/beam
+.\beam-tray.exe -log-file "$env:LOCALAPPDATA\beam\beam.jsonl"
+```
+- If the icon never appears, something failed at startup (e.g. port already in use). Run the normal `beam.exe` to see the error.
+- The log file is appended to forever; delete it now and then (`beam stats` works on any slice of it).
+
+**Start with Windows** (optional): press Win+R, type `shell:startup`, and in that folder create a shortcut with target
+`C:\Users\ragha\Projects\beam\beam-tray.exe -log-file %LOCALAPPDATA%\beam\beam.jsonl`.

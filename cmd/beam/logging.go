@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 )
 
 // newLogger builds beam's logger: human-readable text (or JSON) on the console and, with
@@ -24,6 +25,11 @@ func newLogger(console io.Writer, consoleJSON bool, logFile string) (*slog.Logge
 		return slog.New(consoleH), func() {}, nil
 	}
 
+	// Create the folder too: with the no-console build (-H=windowsgui) the log file is beam's ONLY
+	// output, so "folder doesn't exist" would make beam exit with nobody ever seeing why.
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
+		return nil, nil, fmt.Errorf("creating log folder: %w", err)
+	}
 	// Append, never truncate: running beam twice into the same file keeps both sessions.
 	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {

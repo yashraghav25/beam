@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -224,5 +225,19 @@ func TestUnknownCommands(t *testing.T) {
 	}
 	if _, _, err := runBeam(t, "-config", path, "token", "bogus"); err == nil {
 		t.Fatal("unknown token subcommand should fail")
+	}
+}
+
+func TestLogFile_CreatesMissingFolder(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "not", "yet", "there", "beam.jsonl")
+	log, closeLog, err := newLogger(io.Discard, false, logPath)
+	if err != nil {
+		t.Fatalf("newLogger: %v", err)
+	}
+	log.Info("hello", "n", 1)
+	closeLog()
+	b, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(b), `"msg":"hello"`) {
+		t.Fatalf("log file = %q, err = %v", b, err)
 	}
 }

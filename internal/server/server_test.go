@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,10 +29,31 @@ func newTestServerWithClip(t *testing.T) (http.Handler, *fakeClock, *clipboard.F
 
 // testEnv is a server wired to a fake clipboard and a real file store in a temp folder.
 type testEnv struct {
-	h     http.Handler
-	clk   *fakeClock
-	clip  *clipboard.Fake
-	store *store.Store
+	h      http.Handler
+	clk    *fakeClock
+	clip   *clipboard.Fake
+	store  *store.Store
+	notice *recordingNotifier
+}
+
+// recordingNotifier remembers every notice, so tests can check what the user would see.
+type recordingNotifier struct {
+	mu      sync.Mutex
+	notices []notice
+}
+
+type notice struct{ title, body, path string }
+
+func (r *recordingNotifier) Notify(title, body, path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.notices = append(r.notices, notice{title, body, path})
+}
+
+func (r *recordingNotifier) all() []notice {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]notice(nil), r.notices...)
 }
 
 func newTestEnv(t *testing.T) testEnv {
@@ -42,6 +64,7 @@ func newTestEnv(t *testing.T) testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rec := &recordingNotifier{}
 	s := New(Options{
 		Name:      "test-laptop",
 		Version:   "test",
@@ -50,8 +73,9 @@ func newTestEnv(t *testing.T) testEnv {
 		Now:       clk.Now,
 		Clipboard: clip,
 		Files:     st,
+		Notifier:  rec,
 	})
-	return testEnv{h: s.Handler(), clk: clk, clip: clip, store: st}
+	return testEnv{h: s.Handler(), clk: clk, clip: clip, store: st, notice: rec}
 }
 
 // do sends one request from a given client IP and returns the recorded response.

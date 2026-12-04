@@ -6,6 +6,9 @@
 //	beam [flags] token [show]   print the bearer token to paste into the phone
 //	beam [flags] token rotate   replace the token with a new one
 //	beam [flags] fingerprint    print the TLS certificate fingerprint to pin in the phone
+//
+// On Windows, beam also shows a tray icon with notifications (disable with -no-tray).
+//
 //	beam stats [flags] LOGFILE  summarize a -log-file and check the milestone exit criteria
 //
 // Flags go BEFORE the command: beam -config my.json token
@@ -33,6 +36,7 @@ import (
 	"github.com/yashraghav25/beam/internal/stats"
 	"github.com/yashraghav25/beam/internal/store"
 	"github.com/yashraghav25/beam/internal/tlscert"
+	"github.com/yashraghav25/beam/internal/tray"
 )
 
 // version is overridden at release build time:
@@ -57,6 +61,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	jsonLogs := fs.Bool("log-json", false, "log to the console as JSON instead of text")
 	logFile := fs.String("log-file", "", "also append JSON logs to this file (for 'beam stats')")
 	insecureHTTP := fs.Bool("insecure-http", false, "serve plain HTTP instead of HTTPS (only while migrating phone shortcuts)")
+	noTray := fs.Bool("no-tray", false, "don't show the tray icon and notifications (Windows)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -91,7 +96,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		defer closeLog()
-		return serve(cfg, path, created, *insecureHTTP, log, stdout)
+		return serve(serveOptions{cfg: cfg, cfgPath: path, created: created, insecureHTTP: *insecureHTTP, noTray: *noTray}, log, stdout)
 	case "token":
 		return tokenCmd(fs.Arg(1), path, stdout, stderr)
 	case "fingerprint":
@@ -115,7 +120,16 @@ func tlsDir(cfgPath string) string {
 	return filepath.Join(filepath.Dir(cfgPath), "tls")
 }
 
-func serve(cfg config.Config, cfgPath string, created, insecureHTTP bool, log *slog.Logger, stdout io.Writer) error {
+type serveOptions struct {
+	cfg          config.Config
+	cfgPath      string
+	created      bool // config was created on this run
+	insecureHTTP bool
+	noTray       bool
+}
+
+func serve(o serveOptions, log *slog.Logger, stdout io.Writer) error {
+	cfg := o.cfg
 	// Bind the port FIRST. Besides failing early with "port in use", holding the port proves no
 	// other beam is running, which store.New relies on when it deletes leftover .part files.
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
@@ -144,28 +158,15 @@ func serve(cfg config.Config, cfgPath string, created, insecureHTTP bool, log *s
 	}
 	defer clip.Close()
 
-	srv := server.New(server.Options{
-		Name:      cfg.Name,
-		Version:   version,
-		Token:     cfg.Token,
-		Logger:    log,
-		Clipboard: clip,
-		Files:     files,
-	})
-	httpSrv := server.NewHTTPServer(srv.Handler())
-	// Route net/http's own messages (e.g. "TLS handshake error", "client sent an HTTP request to
-	// an HTTPS server") into our logger, so they appear in -log-file and the console format.
-	httpSrv.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelWarn)
-
 	// HTTPS by default. The listener does the TLS handshake for every connection; handlers see
 	// plain HTTP requests (with r.TLS set). Wrapping the listener (instead of ServeTLS) also means
 	// HTTP/2 is never set up: see tlscert.ServerConfig for why beam stays on HTTP/1.1.
 	scheme, fingerprint := "https", ""
-	if insecureHTTP {
+	if o.insecureHTTP {
 		scheme = "http"
 		log.Warn("serving PLAIN HTTP (-insecure-http): tokens and text cross the network unencrypted. Use only while updating phone shortcuts.")
 	} else {
-		id, newCert, err := tlscert.LoadOrCreate(tlsDir(cfgPath), "beam "+cfg.Name)
+		id, newCert, err := tlscert.LoadOrCreate(tlsDir(o.cfgPath), "beam "+cfg.Name)
 		if err != nil {
 			return err
 		}
@@ -176,10 +177,60 @@ func serve(cfg config.Config, cfgPath string, created, insecureHTTP bool, log *s
 		ln = tls.NewListener(ln, tlscert.ServerConfig(id))
 	}
 
-	printBanner(stdout, cfg, cfgPath, created, files.Dir(), scheme, fingerprint)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// Shutdown is triggered by Ctrl+C OR by "Quit beam" in the tray menu. Both just cancel ctx.
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	ctx, quit := context.WithCancel(sigCtx)
+	defer quit()
+
+	// The tray is optional: without it (other OS, -no-tray, or a Win32 failure) beam still works.
+	//
+	// The typed-nil trap: if Start fails, tr is a nil *tray.Tray. Assigning THAT to an interface
+	// gives a NON-nil interface holding a nil pointer, so the server's "nil means no notifier"
+	// check would pass it through and crash on the first notice. Hence the explicit nil
+	// interface variable, assigned only on success.
+	var notifier server.Notifier
+	if !o.noTray {
+		copyFingerprint := func() error {
+			if fingerprint == "" {
+				return errors.New("beam is running without HTTPS")
+			}
+			c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			return clip.SetText(c, fingerprint, clipboard.Options{})
+		}
+		tr, err := tray.Start(tray.Options{
+			Tooltip:           trayTooltip(scheme, cfg.Port),
+			DownloadDir:       files.Dir(),
+			OnCopyFingerprint: copyFingerprint,
+			OnQuit:            quit,
+		})
+		switch {
+		case errors.Is(err, tray.ErrUnsupported):
+			// not Windows: nothing to say
+		case err != nil:
+			log.Warn("tray icon unavailable; continuing without it", "err", err)
+		default:
+			defer tr.Close() // runs after the server has shut down: the icon goes away last
+			notifier = tr
+		}
+	}
+
+	srv := server.New(server.Options{
+		Name:      cfg.Name,
+		Version:   version,
+		Token:     cfg.Token,
+		Logger:    log,
+		Clipboard: clip,
+		Files:     files,
+		Notifier:  notifier,
+	})
+	httpSrv := server.NewHTTPServer(srv.Handler())
+	// Route net/http's own messages (e.g. "TLS handshake error", "client sent an HTTP request to
+	// an HTTPS server") into our logger, so they appear in -log-file and the console format.
+	httpSrv.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelWarn)
+
+	printBanner(stdout, cfg, o.cfgPath, o.created, files.Dir(), scheme, fingerprint)
 
 	// Serve blocks, so it runs on its own goroutine. Its error comes back on a channel instead
 	// of log.Fatal inside the goroutine (which would skip every deferred cleanup).
@@ -192,6 +243,7 @@ func serve(cfg config.Config, cfgPath string, created, insecureHTTP bool, log *s
 		return fmt.Errorf("server stopped: %w", err)
 	case <-ctx.Done():
 		log.Info("shutting down")
+		stop() // a second Ctrl+C now kills the process immediately (default behaviour)
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -231,4 +283,15 @@ func printBanner(w io.Writer, cfg config.Config, cfgPath string, created bool, f
 		fmt.Fprintf(w, "  %s://%s:%d   [%s]%s\n", scheme, c.IP, cfg.Port, c.Interface, note)
 	}
 	fmt.Fprintln(w, "Ctrl+C to stop.")
+}
+
+// trayTooltip shows the address the phone should use: the first non-virtual LAN address.
+func trayTooltip(scheme string, port int) string {
+	cands, _ := netinfo.Candidates()
+	for _, c := range cands {
+		if !c.Virtual {
+			return fmt.Sprintf("beam: %s://%s:%d", scheme, c.IP, port)
+		}
+	}
+	return "beam"
 }
