@@ -22,7 +22,7 @@ The usual alternatives: messaging yourself on WhatsApp or by email sends things 
 
 ## What you need
 
-- A Windows 10 or 11 PC (64-bit) and an Android phone, **on the same Wi-Fi**
+- A Windows 10 or 11 PC (64-bit) and an Android phone, **on the same Wi-Fi** (or the phone on the [PC's hotspot](#no-shared-wi-fi-use-the-pcs-hotspot))
 - The free [HTTP Shortcuts](https://http-shortcuts.rmy.ch) app on the phone, listed in the stores as *HTTP Request Shortcuts* ([Play Store](https://play.google.com/store/apps/details?id=ch.rmy.android.http_shortcuts), [F-Droid](https://f-droid.org/packages/ch.rmy.android.http_shortcuts/))
 - About 10 minutes, once
 
@@ -88,6 +88,24 @@ You'll make three shortcuts in HTTP Shortcuts: **Beam text**, **Beam secret** an
 </table>
 </details>
 
+## No shared Wi-Fi? Use the PC's hotspot
+
+This helps on hostel, office or café networks that block devices from talking to each other. The phone connects straight to the PC.
+
+1. On the PC, turn on **Settings → Network & internet → Mobile hotspot** and connect the phone to it.
+2. In the shortcuts, use `https://192.168.137.1:53318` as `<PC address>`. That's the usual Windows hotspot address; if it doesn't work, run `ipconfig` and look for the `Local Area Connection*` adapter that has an IPv4 address. The token and fingerprint stay the same.
+3. To test it, open `https://192.168.137.1:53318/v0/ping` in the phone's browser. Continue past the certificate warning and you should see JSON.
+
+If the test times out, Windows Firewall is probably blocking the hotspot. Allow it in an **admin** PowerShell:
+
+```
+New-NetFirewallRule -DisplayName "beam-hotspot" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 53318 -LocalAddress 192.168.137.1 -RemoteAddress 192.168.137.0/24
+```
+
+`beam uninstall` doesn't remove this rule. To delete it: `Remove-NetFirewallRule -DisplayName "beam-hotspot"`.
+
+**Tip:** duplicate your shortcuts and keep one set for home and one for the hotspot.
+
 ## Use it
 
 | To send | Share it, then pick | On the PC |
@@ -103,7 +121,7 @@ Limits: 64 KiB of text per share, 4 GiB per file. Right-click the tray icon to o
 ## Good to know
 
 - **Phone can't connect?** Windows must treat your Wi-Fi as a **Private** network, because the firewall rule only applies there: Settings → Network & internet → Wi-Fi → your network → **Private network**. Also check that the address in the shortcuts still matches the tray icon.
-- **One direction only:** phone to PC. Both devices must be on the same Wi-Fi, and some hostel, office or café networks block devices from talking to each other.
+- **One direction only:** phone to PC. Both devices must be on the same Wi-Fi, and some hostel, office or café networks block devices from talking to each other. If yours does, use the [PC's hotspot](#no-shared-wi-fi-use-the-pcs-hotspot).
 - **If the token leaks,** anyone on your Wi-Fi could paste into your clipboard. Run `& $beam token rotate`, restart beam, then update the three shortcuts.
 - **Uninstall** from Settings → Apps → beam. Your token and certificate are kept, so reinstalling needs no phone changes. `& $beam uninstall -purge` deletes them too. Received files are never deleted.
 
