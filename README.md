@@ -1,24 +1,48 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" width="112" alt="beam logo">
+
 # beam
 
-Send text, passwords and files from your Android phone to your Windows PC over your own Wi-Fi. Share something on the phone, press **Ctrl+V** on the PC. No cloud, no account, no app to open on the PC.
+**Share on your Android phone. Press Ctrl+V on your Windows PC.**
 
-<table>
+Text, passwords and files, sent over your own Wi-Fi.<br>
+No cloud, no account, no app to open on the PC.
+
+<img src="docs/images/icons/badge-windows.svg" alt="Windows 10 and 11"> <img src="docs/images/icons/badge-android.svg" alt="Android"> <img src="docs/images/icons/badge-deps.svg" alt="Zero dependencies"> <a href="LICENSE"><img src="docs/images/icons/badge-license.svg" alt="MIT license"></a>
+
+<a href="https://github.com/yashraghav25/beam/releases/latest"><img src="docs/images/icons/download.svg" alt="Download for Windows"></a>
+
+[Set up the PC](#set-up-the-pc) · [Set up the phone](#set-up-the-phone) · [Use it](#use-it) · [Troubleshooting](#good-to-know)
+
+</div>
+
+<table align="center">
   <tr>
-    <td align="center"><img src="docs/images/share-sheet.jpg" width="200" alt="Android share sheet with HTTP Shortcuts in the list of apps"><br>1. Share as usual</td>
-    <td align="center"><img src="docs/images/pick-shortcut.jpg" width="200" alt="HTTP Shortcuts asking which beam shortcut to run"><br>2. Pick a beam shortcut</td>
-    <td align="center"><img src="docs/images/notification.png" width="300" alt="Windows notification: beam file saved"><br>3. It's on the PC</td>
+    <td align="center"><img src="docs/images/share-sheet.jpg" width="200" alt="Android share sheet with HTTP Shortcuts in the list of apps"><br><b>1.</b> Share as usual</td>
+    <td align="center"><img src="docs/images/pick-shortcut.jpg" width="200" alt="HTTP Shortcuts asking which beam shortcut to run"><br><b>2.</b> Pick a beam shortcut</td>
+    <td align="center"><img src="docs/images/notification.png" width="300" alt="Windows notification: beam file saved"><br><b>3.</b> It's on the PC</td>
   </tr>
 </table>
 
 ## Why beam
 
-- **Text goes straight to the clipboard.** Nothing to accept or copy on the PC; just paste.
-- **Secret mode for passwords and OTPs.** Kept out of Windows clipboard history (Win+V) and cloud clipboard, and wiped after 30 seconds unless you've copied something newer.
-- **Files land in `Downloads\beam`**, with their original names. Click the notification to open the folder.
-- **Stays on your network.** Nothing goes through the internet. HTTPS with a pinned certificate plus a secret token, and the firewall rule only accepts your local network.
-- **Small and boring.** One Windows program with no dependencies, a tray icon, and an ordinary install and uninstall.
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/icons/clipboard.svg" width="36" alt=""><br><b>Straight to the clipboard</b><br>Nothing to accept or copy on the PC. Just paste.</td>
+    <td width="50%" valign="top"><img src="docs/images/icons/lock.svg" width="36" alt=""><br><b>Secret mode for passwords and OTPs</b><br>Kept out of Windows clipboard history (Win+V) and cloud clipboard, and wiped after 30 seconds unless you've copied something newer.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/icons/folder.svg" width="36" alt=""><br><b>Files where you expect them</b><br>Saved in <code>Downloads\beam</code> with their original names. Click the notification to open the folder.</td>
+    <td width="50%" valign="top"><img src="docs/images/icons/wifi.svg" width="36" alt=""><br><b>Stays on your network</b><br>Nothing goes through the internet, and the firewall rule only accepts your local network.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/icons/shield.svg" width="36" alt=""><br><b>Encrypted and locked down</b><br>HTTPS with a pinned certificate, plus a secret token.</td>
+    <td width="50%" valign="top"><img src="docs/images/icons/package.svg" width="36" alt=""><br><b>Small and boring</b><br>One Windows program with no dependencies, a tray icon, and an ordinary install and uninstall.</td>
+  </tr>
+</table>
 
-The usual alternatives: messaging yourself on WhatsApp or by email sends things through the internet and leaves passwords in a chat history. Quick Share needs Bluetooth, and Phone Link's copy-paste works only on some phones. If you need two-way transfers or other devices, [LocalSend](https://localsend.org) is excellent. beam does one thing, phone to Windows clipboard, in two taps.
+**Why not something else?** Messaging yourself on WhatsApp or by email sends things through the internet and leaves passwords in a chat history. Quick Share needs Bluetooth, and Phone Link's copy-paste works only on some phones. If you need two-way transfers or other devices, [LocalSend](https://localsend.org) is excellent. beam does one thing, phone to Windows clipboard, in two taps.
 
 ## What you need
 
@@ -43,9 +67,11 @@ The usual alternatives: messaging yourself on WhatsApp or by email sends things 
    ```
    The **token** is a password. Type it into the phone, or send it to yourself privately and delete the message afterwards. The **fingerprint** is public, so it's fine to send it any way you like.
 
+> [!NOTE]
 > **"Windows protected your PC"?** beam isn't code-signed (signing costs money every year), so SmartScreen warns about it. Click **More info → Run anyway**. You can check that your zip is the published one: `Get-FileHash` should match the line in `SHA256SUMS` on the release page.
 
-**Tip:** your router may give the PC a new address after a restart, and then the shortcuts stop working. To stop that, reserve the address in your router ([how](docs/SETUP-v0.md#5-v13-give-the-laptop-a-fixed-ip-dhcp-reservation-5-minutes)).
+> [!TIP]
+> Your router may give the PC a new address after a restart, and then the shortcuts stop working. To stop that, reserve the address in your router ([how](docs/SETUP-v0.md#5-v13-give-the-laptop-a-fixed-ip-dhcp-reservation-5-minutes)).
 
 ## Set up the phone
 
@@ -104,17 +130,18 @@ New-NetFirewallRule -DisplayName "beam-hotspot" -Direction Inbound -Action Allow
 
 `beam uninstall` doesn't remove this rule. To delete it: `Remove-NetFirewallRule -DisplayName "beam-hotspot"`.
 
-**Tip:** duplicate your shortcuts and keep one set for home and one for the hotspot.
+> [!TIP]
+> Duplicate your shortcuts and keep one set for home and one for the hotspot.
 
 ## Use it
 
-| To send | Share it, then pick | On the PC |
-|---|---|---|
-| A link or text | **Beam text** | It's on the clipboard: press Ctrl+V |
-| A password or OTP | **Beam secret** | Same, but not saved in clipboard history, and wiped after 30 s |
-| A photo or file | **Beam file** | Saved in `Downloads\beam`; click the notification to open it |
+| | To send | Share it, then pick | On the PC |
+|:---:|---|---|---|
+| <img src="docs/images/icons/clipboard.svg" width="28" alt=""> | A link or text | **Beam text** | It's on the clipboard: press Ctrl+V |
+| <img src="docs/images/icons/lock.svg" width="28" alt=""> | A password or OTP | **Beam secret** | Same, but not saved in clipboard history, and wiped after 30 s |
+| <img src="docs/images/icons/folder.svg" width="28" alt=""> | A photo or file | **Beam file** | Saved in `Downloads\beam`; click the notification to open it |
 
-Limits: 64 KiB of text per share, 4 GiB per file. Right-click the tray icon to open the download folder, copy the fingerprint, turn **Start with Windows** on or off (it's off by default), or quit.
+**Limits:** 64 KiB of text per share, 4 GiB per file. Right-click the tray icon to open the download folder, copy the fingerprint, turn **Start with Windows** on or off (it's off by default), or quit.
 
 <img src="docs/images/tray-menu.png" width="300" alt="beam tray menu: open download folder, copy TLS fingerprint, start with Windows, quit">
 
@@ -134,7 +161,12 @@ go test ./...
 go build -o beam.exe ./cmd/beam
 ```
 
-How it works and why: [DESIGN](docs/DESIGN.md) · the HTTP API: [PROTOCOL](docs/PROTOCOL-v0.md) · setup details and history: [SETUP](docs/SETUP-v0.md) · making a release: [RELEASING](docs/RELEASING.md)
+| Document | What's in it |
+|---|---|
+| [DESIGN](docs/DESIGN.md) | How it works and why |
+| [PROTOCOL](docs/PROTOCOL-v0.md) | The HTTP API |
+| [SETUP](docs/SETUP-v0.md) | Setup details and history |
+| [RELEASING](docs/RELEASING.md) | Making a release |
 
 ## License
 
