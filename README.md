@@ -135,3 +135,7 @@ go build -o beam.exe ./cmd/beam
 ```
 
 How it works and why: [DESIGN](docs/DESIGN.md) · the HTTP API: [PROTOCOL](docs/PROTOCOL-v0.md) · setup details and history: [SETUP](docs/SETUP-v0.md) · making a release: [RELEASING](docs/RELEASING.md)
+
+## License
+
+[MIT](LICENSE)
